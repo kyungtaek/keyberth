@@ -145,6 +145,18 @@ import MicroCore
                 return
             }
             try DesktopShortcut.send(chord(terminal ? "terminal.toggle" : "rightPanel.toggle",default:terminal ? "cmd+j" : "cmd+alt+b"),to:.t3)
+        case "agent.recommended":
+            let ctx=try Context()
+            let options=ctx.nodes { node in
+                guard ["AXButton","AXCheckBox","AXToggleButton"].contains(node.role),
+                      node.attr("AXEnabled") as? Bool != false,
+                      node.identifier.contains("items-start"),node.identifier.contains("focus-visible:ring-primary/25") else { return false }
+                let labels=node.descendants { $0.role=="AXStaticText" }
+                let title=labels.first.flatMap { $0.attr("AXValue") as? String } ?? ClaudeControls.label(node)
+                return RecommendedChoice.marked(title)
+            }
+            guard stillActive(),ctx.app.isActive,options.count==1 else { throw CompanionError("현재 질문에서 추천 항목 한 개를 확인할 수 없습니다.") }
+            if options[0].attr("AXValue") as? Bool != true { try options[0].press() }
         case "agent.nextPending":
             let pending=try await Task.detached { try DesktopSessions.read(.t3,pendingT3Only:true) }.value
             guard stillActive() else { return }

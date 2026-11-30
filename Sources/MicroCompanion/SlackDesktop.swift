@@ -136,6 +136,10 @@ struct AppNode {
         guard let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:AppProfile.slack.bundleIDs[0]) else {
             throw CompanionError("Mac용 Slack을 찾을 수 없습니다.")
         }
+        if let destination=SlackAction.destination(input) {
+            _ = try await NSWorkspace.shared.open([destination],withApplicationAt:url,configuration:.init())
+            return
+        }
         let running: NSRunningApplication
         if let opened=NSRunningApplication.runningApplications(withBundleIdentifier:AppProfile.slack.bundleIDs[0]).first {
             running=opened
@@ -147,7 +151,7 @@ struct AppNode {
         let app=AppNode(element:AXUIElementCreateApplication(running.processIdentifier))
         AXUIElementSetMessagingTimeout(app.element,0.4)
         AXUIElementSetAttributeValue(app.element,"AXManualAccessibility" as CFString,kCFBooleanTrue)
-        if let chord=["JOY_LEFT":"cmd+[","JOY_RIGHT":"cmd+]","JOY_UP":"alt+shift+up","JOY_DOWN":"alt+shift+down","K12":"cmd+n"][input] {
+        if let chord=["unreads":"cmd+shift+a","activity":"cmd+shift+m","JOY_LEFT":"cmd+[","JOY_RIGHT":"cmd+]","JOY_UP":"alt+shift+up","JOY_DOWN":"alt+shift+down","K12":"cmd+n"][input] {
             try DesktopShortcut.send(chord,to:.slack); return
         }
         if input.hasPrefix("K"), let slot=Int(input.dropFirst()), (1...6).contains(slot) {
@@ -155,6 +159,16 @@ struct AppNode {
         }
         let focused=app.node("AXFocusedUIElement")
         switch input {
+        case "todos":
+            let buttons=try window(app).descendants { node in
+                guard ["AXButton","AXLink","AXRadioButton","AXTab"].contains(node.role),
+                      node.ancestors.contains(where:{ $0.role=="AXTabGroup" || $0.identifier.contains("tab_rail") || $0.identifier.contains("tab-rail") || ($0.attr("AXSubrole") as? String)=="AXLandmarkNavigation" }) else { return false }
+                return ["to-dos","to dos","해야 할 일","할 일","later","나중에"].contains { title in
+                    node.name==title || node.name.hasPrefix(title+" ")
+                }
+            }
+            guard buttons.count==1 else { throw CompanionError("Slack 탐색 막대에 해야 할 일 탭을 표시해 주세요.") }
+            try buttons[0].press()
         case "K07","K08":
             if focused?.ancestors.contains(where:{ $0.isMessage }) == true {
                 try DesktopShortcut.send(input=="K07" ? "up":"down",to:.slack)
@@ -175,11 +189,15 @@ struct AppNode {
                   let close=thread.descendants({ $0.role=="AXButton" && $0.named(["close","닫기"]) },first:true).first else { throw CompanionError("포커스된 스레드의 닫기 버튼을 찾을 수 없습니다.") }
             try close.press()
         case "K11":
-            try DesktopShortcut.send("cmd+shift+o",to:.slack)
-            let mini=try await waitFor {
+            func miniWindow() throws -> AppNode? {
                 let w=try window(app)
                 if w.named(["slackbot","슬랙봇"]) { return w }
                 return w.descendants({ ["AXDialog","AXSheet","AXGroup"].contains($0.role) && ($0.identifier.contains("slackbot_mini") || $0.identifier.contains("slackbot-mini")) },first:true).first
+            }
+            let mini:AppNode
+            if let current=try miniWindow() { mini=current } else {
+                try DesktopShortcut.send("cmd+shift+o",to:.slack)
+                mini=try await waitFor { try miniWindow() }
             }
             if let fresh=mini.descendants({ $0.role=="AXButton" && $0.named(["new conversation","new chat","새 대화","새 채팅"]) },first:true).first { try fresh.press() }
             else if mini.descendants({ $0.role=="AXTextArea" && ($0.attr("AXValue") as? String ?? "").isEmpty },first:true).isEmpty {

@@ -2,16 +2,27 @@ import Foundation
 
 public enum SlackAction {
     public static let labels = (1...6).map { "최근 안 읽은 대화 \($0)" } + [
-        "이전 글", "다음 글", "답글 스레드 열기", "스레드 닫기", "Slackbot 새 질문", "새 메시지 작성", "보내기",
+        "이전 글", "다음 글", "답글 스레드 열기", "스레드 닫기", "Slackbot 새 메시지 작성", "새 메시지 작성", "보내기",
         "이전 페이지", "다음 페이지", "이전 새 글 채널", "다음 새 글 채널"]
     public static let inputs = (1...13).map { String(format:"K%02d", $0) } + ["JOY_LEFT","JOY_RIGHT","JOY_UP","JOY_DOWN"]
+    public static let views = ["unreads":"읽지 않은 항목", "activity":"내 활동", "todos":"해야 할 일"]
+    public static func destination(_ input:String) -> URL? {
+        guard input.hasPrefix("open:"), let url=URL(string:String(input.dropFirst(5))),
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        if let conversation=SlackConversation.parse(url,currentTeam:nil) { return conversation.deepLink }
+        let parts=url.pathComponents
+        guard url.scheme=="https", let host=url.host,
+              host.range(of:"^[a-z0-9-]+[.]slack[.]com$",options:.regularExpression) != nil,
+              parts.count>=3,parts[1]=="archives",SlackConversation(team:"T0",channel:parts[2]) != nil else { return nil }
+        return URL(string:"https://"+host+"/archives/"+parts[2])
+    }
     public static func binding(_ input: String) -> String? {
         inputs.contains(input) ? "slack." + input : nil
     }
     public static func input(_ binding: String) -> String? {
         guard binding.hasPrefix("slack.") else { return nil }
         let id = String(binding.dropFirst(6))
-        return inputs.contains(id) ? id : nil
+        return inputs.contains(id) || views[id] != nil || destination(id) != nil ? id : nil
     }
 }
 

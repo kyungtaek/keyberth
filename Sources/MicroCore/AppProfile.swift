@@ -6,7 +6,7 @@ public enum AppProfile: RawRepresentable, Hashable, CaseIterable {
     case application(String), unconfigured
 
     public static let orca = Self.application("com.stablyai.orca")
-    public static let allCases: [Self] = [.cmux,.t3,.codex,.claude,.claudeCode,.orca]
+    public static let allCases: [Self] = [.cmux,.t3,.codex,.claude,.claudeCode,.orca,.application("com.tinyspeck.slackmacgap")]
     public static let initial: [Self] = [.cmux,.t3,.codex,.claude,.claudeCode]
     public var rawValue:String {
         switch self {
@@ -28,10 +28,11 @@ public enum AppProfile: RawRepresentable, Hashable, CaseIterable {
         guard id.range(of:"^[A-Za-z0-9-]+([.][A-Za-z0-9-]+)+$",options:.regularExpression) != nil else {return nil}
         self = .application(id)
     }
+    public var isSlack:Bool { self == .slack || self == .application("com.tinyspeck.slackmacgap") }
     public var selectable:Bool { self != .slack && self != .obsidian && self != .unconfigured }
     public var title: String {
         switch self {
-        case .application(let id):return self == .orca ? "Orca" : id
+        case .application(let id):return isSlack ? "Slack" : self == .orca ? "Orca" : id
         case .unconfigured:return "키맵 없음"
         case .cmux: return "cmux"
         case .slack: return "Slack"
@@ -62,7 +63,7 @@ public enum AppProfile: RawRepresentable, Hashable, CaseIterable {
     public var agentActions: [String:String] {
         if self == .orca { return OrcaCatalog.byBinding.mapValues(\.title) }
         if self == .cmux {
-            return ["agent.stop":"터미널 작업 중단 (SIGINT)", "agent.wake":"최대 절전 에이전트 깨우기",
+            return ["agent.recommended":"추천 항목 선택", "agent.stop":"터미널 작업 중단 (SIGINT)", "agent.wake":"최대 절전 에이전트 깨우기",
                     "agent.hibernate":"에이전트 최대 절전", "agent.splitRight":"오른쪽 터미널 분할", "agent.splitDown":"아래 터미널 분할"]
         }
         guard hasRecentSessions else { return [:] }
@@ -70,6 +71,7 @@ public enum AppProfile: RawRepresentable, Hashable, CaseIterable {
         if self == .claudeCode {
             entries.merge(["agent.approve":"이번 요청 승인", "agent.decline":"요청 거절"]) { _, new in new }
         } else if self == .t3 {
+            entries["agent.recommended"] = "추천 항목 선택"
             for command in Self.t3Commands { entries["agent.t3."+command.id] = command.label }
             entries["agent.resume"] = "현재 대화 재개"
             entries["agent.decline"] = "요청 거부"

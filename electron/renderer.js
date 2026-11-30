@@ -54,6 +54,26 @@ function overrides(){return state?.appOverrides?.[editProfile] || {};}
 function hasOverride(id){return Object.hasOwn(overrides(),id) && overrides()[id]!=='inherit';}
 function draftKey() { return (globalEdit()?'global':editProfile) + '/' + selected; }
 function binding(id) { return !globalEdit() && hasOverride(id) ? overrides()[id] : state.globalMappings?.[id] || 'none'; }
+const isSlackProfile = profile => ['slack','app.com.tinyspeck.slackmacgap'].includes(profile);
+const slackPrefix='slack.open:';
+function slackDestination(raw){
+  try{
+    const url=new URL(raw.trim());
+    if(url.username || url.password || url.port)return '';
+    const path=url.pathname.split('/');
+    const validChannel=id=>/^[CDG][A-Z0-9]+$/.test(id||'');
+    let team,channel;
+    if(url.protocol==='slack:' && url.hostname==='channel'){
+      team=url.searchParams.get('team');channel=url.searchParams.get('id');
+    }else if(url.protocol==='https:' && url.hostname==='app.slack.com' && path[1]==='client'){
+      [, ,team,channel]=path;
+    }else if(url.protocol==='https:' && /^[a-z0-9-]+\.slack\.com$/.test(url.hostname) && path[1]==='archives' && validChannel(path[2])){
+      return slackPrefix+url.origin+'/archives/'+path[2];
+    }
+    if(/^T[A-Z0-9]+$/.test(team||'') && validChannel(channel))return slackPrefix+'slack://channel?team='+team+'&id='+channel;
+  }catch{}
+  return '';
+}
 const notePrefix = 'obsidian-note:';
 const noteTitle = value => value.slice(notePrefix.length).split('/').pop().replace(/\.md$/i,'');
 const desktopFunctions = [
@@ -99,6 +119,10 @@ async function refreshFavoritePicker() {
 }
 
 function actionText(value,profile=editProfile) {
+  if(value.startsWith(slackPrefix)){
+    const url=new URL(value.slice(slackPrefix.length));
+    return 'Slack · '+(url.searchParams.get('id') || url.pathname.split('/').pop());
+  }
   if(value.startsWith(notePrefix)) return noteTitle(value);
   return catalog.agentActions[profile]?.[value] || availableFunctions.get(value) || storedActionLabel(value) || (profile==='cmux' && byId.get(value)?.action) || '사용자 단축키';
 }
@@ -204,7 +228,7 @@ function buildFunctions(profile,currentMappings={...state?.globalMappings,...ove
       groups.push(...sections);
     }
     if(profile==='t3') groups.push(['T3 명령',actions.filter(([id])=>id.startsWith('agent.t3.') || id==='agent.settle')]);
-    if(profile==='slack') groups.push(['Slack', catalog.slackActions.map(x=>[x.id,x.name])]);
+    if(isSlackProfile(profile)) groups.push(['Slack', catalog.slackActions.map(x=>[x.id,x.name])]);
     if(profile==='obsidian') groups.push(['Obsidian', [['cmd+o','빠른 전환'],['cmd+p','명령 팔레트'],['cmd+n','새 노트']]]);
     groups.push(['편집 · 이동', desktopFunctions.filter(([id])=>id!=='cmd+d'||profile==='claude')], ['기타',[['none','미할당']]]);
   }
@@ -243,7 +267,7 @@ function buildFunctions(profile,currentMappings={...state?.globalMappings,...ove
 function fromBinding(value) {
   const note=value.startsWith(notePrefix), action=availableFunctions.has(value);
   const parts=note || !/^(?:(?:cmd|ctrl|alt|shift)\+)*(?:[a-z0-9=\-\[\]]+)$/.test(value) ? [] : value.split('+');
-  return {mode:note?'note':action?'action':'chord',action:action?value:(editProfile==='cmux'?selected:'none'),
+  return {destination:value.startsWith(slackPrefix)?value.slice(slackPrefix.length):'',mode:value.startsWith(slackPrefix)?'destination':note?'note':action?'action':'chord',action:action?value:(editProfile==='cmux'?selected:'none'),
     note:note?value:'',base:parts.pop()||'',mods:parts};
 
 }
@@ -304,6 +328,11 @@ function renderMapping() {
 
   $('current').textContent=actionText(saved);
   $('noteMode').hidden=!( !globalEdit() && editProfile==='obsidian' && /^K0[1-6]$/.test(selected));
+  $('destinationMode').hidden=globalEdit() || !isSlackProfile(editProfile);
+  $('destinationMode').setAttribute('aria-pressed',String(d.mode==='destination'));
+  $('destinationFields').hidden=d.mode!=='destination';
+  if($('destinationLink').value!==(d.destination||''))$('destinationLink').value=d.destination||'';
+  $('destinationError').hidden=!d.destination || !!slackDestination(d.destination);
   $('noteFields').hidden=d.mode!=='note';
   $('reloadMenus').hidden=globalEdit() || !menuProfiles.has(editProfile);
   $('actionMode').textContent='기능';
@@ -331,7 +360,7 @@ function renderMapping() {
   const combination=[...catalog.modifiers.filter(m=>d.mods.includes(m)),d.base].join('+');
   const valid=d.base && (desktop || catalog.special.includes(d.base)||d.mods.length);
   $('chord').textContent=!d.base?'':valid?combination:'문자·숫자에는 보조 키를 선택하세요.';
-  const value=chord?combination:d.mode==='note'?d.note:d.action;
+  const value=d.mode==='destination'?slackDestination(d.destination||''):chord?combination:d.mode==='note'?d.note:d.action;
   $('save').disabled=(!globalEdit() && !editProfile) || !value || (value===saved && (globalEdit()?state.explicitGlobal?.includes(selected):hasOverride(selected))) || (chord && !valid);$('save').dataset.value=value;
   $('restore').disabled=value===defaultForKey();
   renderPreview();
@@ -398,7 +427,7 @@ function renderState(next) {
     const value=next.mappings[input] || '';
     const shared=/^allRecent\.([1-6])$/.exec(value);
     const perApp=/^(?:recent\.|K0)([1-6])$/.exec(value);
-    const s=shared ? next.combinedSlots[Number(shared[1])-1] || {} : perApp ? next.slots[Number(perApp[1])-1] : next.profile==='slack'?local:{};
+    const s=shared ? next.combinedSlots[Number(shared[1])-1] || {} : perApp ? next.slots[Number(perApp[1])-1] : isSlackProfile(next.profile)?local:{};
 
     liveSlots[i]=s;
     const b=slotButtons[i];b.dataset.target=s.target||'';b.disabled=!s.target||next.busy;
@@ -709,6 +738,8 @@ function show(name){
 }
 for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>show(b.dataset.view);
 $('openEditor').onclick=()=>show('mapping');
+$('destinationMode').onclick=()=>{draft().mode='destination';renderMapping();$('destinationLink').focus();};
+$('destinationLink').oninput=e=>{draft().destination=e.target.value;renderMapping();};
 $('noteMode').onclick=()=>{draft().mode='note';renderMapping();};
 $('chooseNote').onclick=async()=>{
   const key=draftKey(), d=draft();

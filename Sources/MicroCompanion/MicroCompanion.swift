@@ -67,7 +67,7 @@ import MicroCore
         visibleDesktop = nil
         if profile == .claudeCode { ClaudeCodeHook.endLease() }
         if next == .claude || next == .claudeCode { KeyMap.preferences.set(next.rawValue, forKey:"preferredClaudeProfile") }
-        if profile == .slack { slackQueue.removeAll(); slackTask?.cancel(); SlackDesktop.clearSlots() }
+        if profile.isSlack { slackQueue.removeAll(); slackTask?.cancel(); SlackDesktop.clearSlots() }
         let previous = profile
         if profile.hasRecentSessions { backgroundSessions[profile]=sessions.compactMap{$0} }
         profile = next
@@ -518,7 +518,7 @@ import MicroCore
         }
         if profile != .cmux {
             guard binding != "none" else { return }
-            if profile == .slack, let input = SlackAction.input(binding) {
+            if profile.isSlack, let input = SlackAction.input(binding) {
                 slackQueue.append(input)
                 runSlackActions()
                 return
@@ -617,9 +617,9 @@ import MicroCore
         slackTask = Task {
             defer {
                 slackTask = nil
-                if profile == .slack && !slackQueue.isEmpty { runSlackActions() }
+                if profile.isSlack && !slackQueue.isEmpty { runSlackActions() }
             }
-            while profile == .slack && !Task.isCancelled && !slackQueue.isEmpty {
+            while profile.isSlack && !Task.isCancelled && !slackQueue.isEmpty {
                 let input = slackQueue.removeFirst()
                 do { try await SlackDesktop.perform(input); feedback = "" }
                 catch is CancellationError { return }
@@ -822,7 +822,7 @@ import MicroCore
 
     private func state() -> [String: Any] {
         var slots: [[String: Any]] = rows.indices.map { index in
-            if profile == .slack {
+            if profile.isSlack {
                 let item = SlackDesktop.slots.indices.contains(index) ? SlackDesktop.slots[index] : nil
                 return ["target":item?.conversation.deepLink.absoluteString ?? "", "title":item?.name ?? "",
                         "active":false, "state":item == nil ? SessionLight.empty.rawValue : "읽지 않음", "led":"0"]
@@ -950,7 +950,7 @@ import MicroCore
                     action.id != OrcaControls.codexTab && (try? OrcaControls.chord(for:action,overrides:orcaOverrides ?? [:])) == nil ? binding : nil
                 }
                 result["value"] = ["profiles": profileList, "templates":AppProfile.allCases.map { ["id":$0.rawValue,"name":$0.title] }, "controls": KeyMap.controls.map { ["id": $0, "name": KeyMap.name($0), "action": KeyMap.label($0)] },
-                                   "presets":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { ($0.rawValue,KeyMap.preset($0)) }), "appDefaults":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { p in (p.rawValue,Dictionary(uniqueKeysWithValues:KeyMap.controls.map { ($0,p.defaultBinding($0)) })) }), "agentActions": Dictionary(uniqueKeysWithValues: AppProfile.allCases.map { ($0.rawValue,$0.agentActions) }), "orcaNeedsShortcut":orcaNeedsShortcut, "orcaGroups":OrcaCatalog.byBinding.mapValues(\.group), "targetActions":MacActions.targetLabels,"systemActions":MacActions.system, "favorites":MacActions.favorites, "slackActions": zip(SlackAction.inputs,SlackAction.labels).map { ["id":"slack."+$0.0,"name":$0.1] }, "modifiers": FunctionKey.modifiers, "special": FunctionKey.specialKeys] as [String: Any]
+                                   "presets":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { ($0.rawValue,KeyMap.preset($0)) }), "appDefaults":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { p in (p.rawValue,Dictionary(uniqueKeysWithValues:KeyMap.controls.map { ($0,p.defaultBinding($0)) })) }), "agentActions": Dictionary(uniqueKeysWithValues: AppProfile.allCases.map { ($0.rawValue,$0.agentActions) }), "orcaNeedsShortcut":orcaNeedsShortcut, "orcaGroups":OrcaCatalog.byBinding.mapValues(\.group), "targetActions":MacActions.targetLabels,"systemActions":MacActions.system, "favorites":MacActions.favorites, "slackActions": (Array(zip(SlackAction.inputs,SlackAction.labels)) + SlackAction.views.sorted(by:{$0.key<$1.key}).map { ($0.key,$0.value) }).map { ["id":"slack."+$0.0,"name":$0.1] }, "modifiers": FunctionKey.modifiers, "special": FunctionKey.specialKeys] as [String: Any]
             case "addProfile":
                 let next:AppProfile
                 if let path=r.target, path.hasSuffix(".app"), let id=Bundle(url:URL(fileURLWithPath:path))?.bundleIdentifier {
@@ -1016,7 +1016,7 @@ import MicroCore
             case "select":
                 guard r.profile == profile.rawValue else { throw CompanionError("키맵이 변경되었습니다.") }
                 if let slot=combined.first(where:{ "combined:"+$0.id == r.target }) { try await openCombined(slot); break }
-                if profile == .slack {
+                if profile.isSlack {
                     guard let slot = SlackDesktop.slots.first(where:{$0.conversation.deepLink.absoluteString == r.target}) else { throw CompanionError("Slack 대화 목록이 변경되었습니다.") }
                     try await SlackDesktop.open(slot.conversation)
                     break

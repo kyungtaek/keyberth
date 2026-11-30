@@ -30,7 +30,7 @@ struct KeymapArchive: Codable {
         if [.codex,.cmux,.t3].contains(p), ApplicationMenu.path(value) != nil { return true }
         if p == .cmux { return p.agentActions[value] != nil || KeyMap.controls.contains(value) || FunctionKey.shortcut(value) != nil }
         return p.agentActions[value] != nil || value == "none" || DesktopShortcut.valid(value)
-            || (p == .slack && SlackAction.input(value) != nil)
+            || (p.isSlack && SlackAction.input(value) != nil)
             || (p == .obsidian && KeyMap.keys.prefix(6).contains(input) && ObsidianNote.path(value) != nil)
     }
     func validate() throws {

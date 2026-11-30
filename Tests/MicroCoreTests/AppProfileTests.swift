@@ -24,6 +24,23 @@ final class AppProfileTests: XCTestCase {
         XCTAssertNil(SlackAction.permalink(URL(string:"https://example.org/archives/C123/p1712345678123456")!))
         XCTAssertNil(SlackAction.permalink(URL(string:"https://example.slack.com/archives/C123")!))
     }
+    func testSlackDestinationsAndViews() {
+        XCTAssertTrue(AppProfile.allCases.contains { $0.isSlack && $0.selectable })
+        for view in ["unreads","activity","todos"] { XCTAssertEqual(SlackAction.input("slack."+view),view) }
+        XCTAssertEqual(SlackAction.destination("open:https://app.slack.com/client/T123/D123")?.absoluteString,"slack://channel?team=T123&id=D123")
+        XCTAssertEqual(SlackAction.destination("open:https://acme.slack.com/archives/C123/p123?x=1")?.absoluteString,"https://acme.slack.com/archives/C123")
+        XCTAssertNil(SlackAction.input("slack.open:https://acme.slack.com.example.org/archives/C123"))
+    }
+
+    func testRecommendedChoiceMovement() {
+        let menu="Question 1/1\n› 1. First\n  2. Second (Recommended)\n  3. Other\n tab to add notes | enter to submit answer | esc to interrupt"
+        XCTAssertEqual(RecommendedChoice.movement(in:menu),1)
+        XCTAssertEqual(RecommendedChoice.movement(in:menu.replacingOccurrences(of:"› 1.",with:"  1.").replacingOccurrences(of:"  3.",with:"› 3.")),-1)
+        XCTAssertNil(RecommendedChoice.movement(in:menu+"\n$ "))
+        XCTAssertNil(RecommendedChoice.movement(in:menu.replacingOccurrences(of:"First",with:"First (추천)")))
+        XCTAssertNil(RecommendedChoice.movement(in:menu.replacingOccurrences(of:"(Recommended)",with:"")))
+    }
+
     func testSlackChannelIdentityAcrossWorkspaces() throws {
         let channel=try XCTUnwrap(SlackConversation(team:"T123",channel:"C456"))
         func parse(_ value:String, _ team:String?=nil)->SlackConversation? {

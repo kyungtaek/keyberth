@@ -82,6 +82,23 @@ extension CmuxClient {
         let surface = ["--surface", target.id.uuidString] + workspace
         if let override {
             switch override {
+            case "agent.recommended":
+                func movement() throws -> Int {
+                    let screen=String(decoding:try run(["read-screen"]+surface),as:UTF8.self)
+                    guard let offset=RecommendedChoice.movement(in:screen) else {
+                        throw CompanionError("현재 터미널에서 추천 표시가 있는 선택지를 확인할 수 없습니다.")
+                    }
+                    return offset
+                }
+                var offset=try movement()
+                while offset != 0 {
+                    let step=offset>0 ? 1 : -1
+                    try await send(step>0 ? "down":"up",to:target)
+                    try await Task.sleep(for:.milliseconds(80))
+                    let next=try movement()
+                    guard next==offset-step else { throw CompanionError("선택지가 변경됐습니다. 터미널을 확인하세요.") }
+                    offset=next
+                }
             case "agent.stop": try await send("ctrl+c",to:target)
             case "agent.wake","agent.hibernate":
                 _ = try run(["agent-hibernation",override == "agent.wake" ? "wake" : "hibernate",target.id.uuidString])
