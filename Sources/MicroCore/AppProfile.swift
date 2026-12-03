@@ -58,10 +58,14 @@ public enum AppProfile: RawRepresentable, Hashable, CaseIterable {
         }
     }
 
-    public var hasRecentSessions: Bool { [.t3, .claudeCode, .claude, .codex].contains(self) }
+    public var hasRecentSessions: Bool { [.t3, .claudeCode, .claude, .codex, .orca].contains(self) }
 
     public var agentActions: [String:String] {
-        if self == .orca { return OrcaCatalog.byBinding.mapValues(\.title) }
+        if self == .orca {
+            return OrcaCatalog.byBinding.mapValues(\.title).merging(
+                Dictionary(uniqueKeysWithValues: (1...6).map { ("recent.\($0)", "최근 세션 \($0)") })
+            ) { first, _ in first }
+        }
         if self == .cmux {
             return ["agent.recommended":"추천 항목 선택", "agent.stop":"터미널 작업 중단 (SIGINT)", "agent.wake":"최대 절전 에이전트 깨우기",
                     "agent.hibernate":"에이전트 최대 절전", "agent.splitRight":"오른쪽 터미널 분할", "agent.splitDown":"아래 터미널 분할"]
@@ -123,7 +127,7 @@ public enum AppProfile: RawRepresentable, Hashable, CaseIterable {
     public func defaultBinding(_ input: String) -> String {
         if self == .orca {
             if input == "K13" { return "enter" }
-            let actions = ["K07":"worktree.palette", "K08":"dashboard.toggle", "K09":"workspace.openBoard",
+            let actions = ["K07":"worktree.palette", "K08":"tab.newTerminal", "K09":"tab.newAgent.claude",
                            "K10":"sidebar.right.toggle", "K11":"voice.dictation", "K12":"tab.newAgent",
                            "ENC_CCW":"tab.previousAllTypes", "ENC_CW":"tab.nextAllTypes", "ENC_PRESS":"floatingTerminal.toggle",
                            "JOY_UP":"worktree.navigateUp", "JOY_DOWN":"worktree.navigateDown",

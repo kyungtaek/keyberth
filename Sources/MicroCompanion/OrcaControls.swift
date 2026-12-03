@@ -28,20 +28,25 @@ enum OrcaControls {
         throw CompanionError("Orca 설정 → Shortcuts에서 ‘"+action.title+"’에 사용할 단축키를 지정하세요.")
     }
 
-    static let codexTab = "tab.newAgent.codex"
+    static func agent(for action: String) -> String? {
+        switch action {
+        case "tab.newAgent.codex": return "codex"
+        case "tab.newAgent.claude": return "claude"
+        default: return nil
+        }
+    }
 
-    @MainActor static func launchCodex() async throws {
+    @MainActor static func launchAgent(_ agent: String) async throws {
         guard let app = NSWorkspace.shared.frontmostApplication,
               app.bundleIdentifier == AppProfile.orca.bundleIDs.first, let url = app.bundleURL else {
             throw CompanionError("Orca 창을 선택하세요.")
         }
-        let cli = url.appendingPathComponent("Contents/Resources/bin/orca").path
         let result = try await Task.detached {
-            try CmuxClient.run(["agent","launch","--agent","codex","--worktree","active","--focus","--json"],executable:cli,timeout:25)
+            try OrcaSessions.run(["agent","launch","--agent",agent,"--worktree","active","--focus"],app:url,timeout:25)
         }.value
         struct Response: Decodable { let ok: Bool }
         guard try JSONDecoder().decode(Response.self,from:result).ok else {
-            throw CompanionError("Orca에서 Codex를 열 수 없습니다.")
+            throw CompanionError("Orca에서 선택한 에이전트를 열 수 없습니다.")
         }
     }
 

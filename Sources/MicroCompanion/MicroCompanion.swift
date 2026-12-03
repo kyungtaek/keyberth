@@ -137,7 +137,7 @@ import MicroCore
     private var codexPickerTask: Task<Void,Never>?
     private var codexForkPending = false
     private var targetPresses = [String:UUID]()
-    private var launchingOrcaCodex = false
+    private var launchingOrcaAgent = false
     private var micKeys = Set<String>()
     private var releaseOrcaDictation: (() -> Void)?
     private func finishMic() {
@@ -177,7 +177,7 @@ import MicroCore
             (previous == nil && t3HighWater > 0 && item.updated > t3HighWater) ||
             (previous != nil && (previous?.state == SessionLight.running.rawValue ||
              previous?.state == SessionLight.attention.rawValue || (previous?.revision != nil && previous?.revision != item.completionRevision))))
-        result.updated = activity.observe(id:source.rawValue+"/"+item.url.absoluteString, light:item.light, revision:item.completionRevision, initialTime:item.updated, workTime:source == .codex || source == .t3 ? item.updated : nil, now:now)
+        result.updated = activity.observe(id:source.rawValue+"/"+item.url.absoluteString, light:item.light, revision:item.completionRevision, initialTime:item.updated, workTime:source == .codex || source == .t3 || source == .orca ? item.updated : nil, now:now)
         result.light = completions.display(item.light, id:item.url.absoluteString, revision:item.completionRevision, newlyCompleted:newlyCompleted)
         return result
     }
@@ -269,8 +269,8 @@ import MicroCore
                         items.first { T3Navigation.matchesVisibleRoute(route,threadURL:$0.url) }?.url
                     }
                 }
-                sessions = rankedSessions(items,source:source)
-                sessionStatus = source.title + " · 슬롯 " + String(items.count) + "/6"
+                sessions = Array(rankedSessions(items,source:source).prefix(6))
+                sessionStatus = source.title + " · 슬롯 " + String(sessions.count) + "/6"
             } catch {
                 guard generation == sessionGeneration else { return }
                 visibleDesktop = nil
@@ -525,12 +525,12 @@ import MicroCore
             }
             do {
                 if profile == .orca, let action = OrcaCatalog.byBinding[binding] {
-                    if action.id == OrcaControls.codexTab {
-                        guard !launchingOrcaCodex else { return }
-                        launchingOrcaCodex = true
+                    if let agent = OrcaControls.agent(for: action.id) {
+                        guard !launchingOrcaAgent else { return }
+                        launchingOrcaAgent = true
                         Task {
-                            defer { launchingOrcaCodex=false }
-                            do { try await OrcaControls.launchCodex() }
+                            defer { launchingOrcaAgent=false }
+                            do { try await OrcaControls.launchAgent(agent) }
                             catch { feedback=error.localizedDescription; hud(feedback) }
                         }
                     } else if action.id == "voice.dictation" {
@@ -947,7 +947,7 @@ import MicroCore
             case "catalog":
                 let orcaOverrides = try? OrcaControls.readOverrides()
                 let orcaNeedsShortcut = OrcaCatalog.byBinding.compactMap { binding,action in
-                    action.id != OrcaControls.codexTab && (try? OrcaControls.chord(for:action,overrides:orcaOverrides ?? [:])) == nil ? binding : nil
+                    OrcaControls.agent(for: action.id) == nil && (try? OrcaControls.chord(for:action,overrides:orcaOverrides ?? [:])) == nil ? binding : nil
                 }
                 result["value"] = ["profiles": profileList, "templates":AppProfile.allCases.map { ["id":$0.rawValue,"name":$0.title] }, "controls": KeyMap.controls.map { ["id": $0, "name": KeyMap.name($0), "action": KeyMap.label($0)] },
                                    "presets":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { ($0.rawValue,KeyMap.preset($0)) }), "appDefaults":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { p in (p.rawValue,Dictionary(uniqueKeysWithValues:KeyMap.controls.map { ($0,p.defaultBinding($0)) })) }), "agentActions": Dictionary(uniqueKeysWithValues: AppProfile.allCases.map { ($0.rawValue,$0.agentActions) }), "orcaNeedsShortcut":orcaNeedsShortcut, "orcaGroups":OrcaCatalog.byBinding.mapValues(\.group), "targetActions":MacActions.targetLabels,"systemActions":MacActions.system, "favorites":MacActions.favorites, "slackActions": (Array(zip(SlackAction.inputs,SlackAction.labels)) + SlackAction.views.sorted(by:{$0.key<$1.key}).map { ($0.key,$0.value) }).map { ["id":"slack."+$0.0,"name":$0.1] }, "modifiers": FunctionKey.modifiers, "special": FunctionKey.specialKeys] as [String: Any]

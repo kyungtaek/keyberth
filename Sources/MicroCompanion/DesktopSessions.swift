@@ -27,6 +27,7 @@ enum DesktopSessions {
     }
     static func read(_ profile: AppProfile, pendingT3Only: Bool = false) throws -> [DesktopSession] {
         if profile == .claude { return try ClaudeControls.sessions() }
+        if profile == .orca { return try OrcaSessions.read() }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let codex = profile == .codex
         let db = home.appendingPathComponent(codex ? ".codex/state_5.sqlite" : ".t3/userdata/statev2.sqlite")
@@ -160,6 +161,7 @@ enum DesktopSessions {
     }
 
     @MainActor static func open(_ item: DesktopSession, profile: AppProfile) async throws {
+        if profile == .orca { return try await OrcaSessions.focus(item) }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:(profile == .claudeCode ? AppProfile.claude : profile).bundleIDs[0]) else { throw CompanionError(profile.title+" 앱을 찾을 수 없습니다.") }
         if profile == .claude { try ClaudeControls.open(item.url); return }
         _ = try await NSWorkspace.shared.open([item.url], withApplicationAt:app, configuration:.init())
