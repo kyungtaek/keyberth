@@ -11,6 +11,7 @@ enum MacActions {
         target.profile.title + " · " + (target.mic ? "누르고 받아쓰기" : target.profile == .cmux ? "새 워크스페이스" : "새 대화")
     }
     static let system = [
+        "system.dictation":"현재 입력창 음성 입력 (누르고 말하기)",
         "system.scrollUp":"마우스 휠 위로 스크롤", "system.scrollDown":"마우스 휠 아래로 스크롤",
         "system.pageUp":"페이지 업", "system.pageDown":"페이지 다운",
         "apps.nextFavorite":"다음 즐겨찾기 앱", "apps.previousFavorite":"이전 즐겨찾기 앱",

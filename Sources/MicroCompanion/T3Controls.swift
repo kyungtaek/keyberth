@@ -66,6 +66,7 @@ import MicroCore
     struct Dictation {
         let root:AppNode
         let editor:AppNode
+        let pid:pid_t
         let started = ProcessInfo.processInfo.systemUptime
 
         func finish() throws {
@@ -74,12 +75,13 @@ import MicroCore
             let now = ProcessInfo.processInfo
             if #available(macOS 14.2, *) {
                 while now.systemUptime < started + 1.5 && !Self.speechInputActive() { Thread.sleep(forTimeInterval:0.025) }
+                guard Self.speechInputActive() else { return }
             } else if now.systemUptime < started + 0.7 {
                 Thread.sleep(forTimeInterval:started + 0.7 - now.systemUptime)
             }
-            guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == AppProfile.t3.bundleIDs.first,
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                   let focus = root.node("AXFocusedUIElement"), CFEqual(focus.element,editor.element) else {
-                throw CompanionError("T3 작성창의 포커스가 바뀌었습니다. 받아쓰기 상태를 확인하세요.")
+                throw CompanionError("입력창의 포커스가 바뀌었습니다. 받아쓰기 상태를 확인하세요.")
             }
             // Dictation runs in the system input method, before events reach T3.
             guard let down = CGEvent(keyboardEventSource:nil,virtualKey:53,keyDown:true),
@@ -118,13 +120,40 @@ import MicroCore
         ctx.app.activate(options:[])
         try ctx.focusComposer()
         guard let editor = ctx.root.node("AXFocusedUIElement") else { throw CompanionError("T3 작성창을 확인하세요.") }
-        let labels = ["Start Dictation…","Start Dictation","받아쓰기 시작…","받아쓰기 시작"]
-        let items = ctx.root.node("AXMenuBar")?.descendants {
+        return try startSystemDictation(root:ctx.root,editor:editor,pid:ctx.app.processIdentifier)
+    }
+
+    static func focusedInput() throws -> (root:AppNode, editor:AppNode, pid:pid_t, bundle:String) {
+        guard AXIsProcessTrusted(), let app=NSWorkspace.shared.frontmostApplication,
+              let bundle=app.bundleIdentifier else { throw CompanionError("손쉬운 사용 권한과 현재 앱을 확인하세요.") }
+        let root=AppNode(element:AXUIElementCreateApplication(app.processIdentifier))
+        AXUIElementSetMessagingTimeout(root.element,0.4)
+        guard let focus=root.node("AXFocusedUIElement"),
+              !focus.ancestors.contains(where:{ ($0.attr("AXSubrole") as? String) == "AXSecureTextField" }),
+              ["AXTextArea","AXTextField","AXComboBox"].contains(focus.role),
+              (focus.attr("AXEnabled") as? Bool) != false else {
+            throw CompanionError("편집 가능한 입력창에 포커스를 두세요.")
+        }
+        var settable:DarwinBoolean=false
+        let editable=AXUIElementIsAttributeSettable(focus.element,kAXValueAttribute as CFString,&settable) == .success && settable.boolValue
+        guard editable || (focus.attr("AXEditable") as? Bool) == true else {
+            throw CompanionError("편집 가능한 입력창에 포커스를 두세요.")
+        }
+        return (root,focus,app.processIdentifier,bundle)
+    }
+
+    static func startSystemDictation(root:AppNode,editor:AppNode,pid:pid_t) throws -> Dictation {
+        let labels = ["Start Dictation…","Start Dictation...","Start Dictation","받아쓰기 시작…","받아쓰기 시작...","받아쓰기 시작"]
+        let items = root.node("AXMenuBar")?.descendants {
             $0.role == "AXMenuItem" && labels.contains(ClaudeControls.label($0)) && $0.attr("AXEnabled") as? Bool != false
         } ?? []
-        guard items.count == 1 else { throw CompanionError("macOS 키보드 설정에서 받아쓰기를 확인하세요.") }
+        guard items.count == 1 else { throw CompanionError("macOS 키보드 설정에서 받아쓰기를 켜고 앱의 편집 메뉴를 확인하세요.") }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let focus=root.node("AXFocusedUIElement"), CFEqual(focus.element,editor.element) else {
+            throw CompanionError("입력창의 포커스가 바뀌었습니다.")
+        }
         try items[0].press()
-        return Dictation(root:ctx.root,editor:editor)
+        return Dictation(root:root,editor:editor,pid:pid)
     }
 
     static func perform(_ action:String, stillActive:()->Bool) async throws {

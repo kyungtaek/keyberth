@@ -3,7 +3,7 @@ import XCTest
 @testable import MicroCompanion
 
 final class AppSwitchHUDTests: XCTestCase {
-    func testDefaultAndPersistedChoiceOnlyAffectAppSwitches() throws {
+    func testDefaultAndPersistedChoiceAffectAllHUDs() throws {
         let name = "KeyberthAppSwitchHUDTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -16,7 +16,7 @@ final class AppSwitchHUDTests: XCTestCase {
 
         setting.isEnabled = false
         XCTAssertFalse(setting.allows(.appSwitch))
-        XCTAssertTrue(setting.allows(.manual))
+        XCTAssertFalse(setting.allows(.manual))
         XCTAssertFalse(try AppSwitchHUDSetting(preferences: XCTUnwrap(UserDefaults(suiteName: name))).isEnabled)
 
         setting.isEnabled = true

@@ -13,8 +13,7 @@ struct AppSwitchHUDSetting {
 
     func allows(_ trigger: Trigger) -> Bool {
         switch trigger {
-        case .appSwitch: return isEnabled
-        case .manual: return true
+        case .appSwitch, .manual: return isEnabled
         case .silent: return false
         }
     }

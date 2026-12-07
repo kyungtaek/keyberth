@@ -49,8 +49,8 @@ function showHud(message) {
     hud.hide();
   }, message.keys?.length ? 2300 : 1500);
 }
-function dismissAppSwitchHud() {
-  if (!hudMessage?.fromAppSwitch) return;
+function dismissHud() {
+  if (!hudMessage) return;
   hudMessage = null;
   clearTimeout(hudTimer);
   hud.hide();
@@ -84,7 +84,7 @@ function request(method, data = {}) {
   if (!bridge) startBridge();
   const id = ++serial;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error('기기 응답 시간 초과')); }, 24000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('기기 응답 시간 초과')); }, method==='slackOAuthConversations'?120000:24000);
     pending.set(id, {
       resolve(value) { clearTimeout(timer); resolve(value); },
       reject(error) { clearTimeout(timer); reject(error); }
@@ -158,6 +158,10 @@ ipcMain.handle('command', async (event, method, data) => {
   if (['importMaps','exportMaps'].includes(method) && editor && event.sender === editor.webContents) {
     return require('./keymap-files.cjs').transfer(method, editor, dialog, request);
   }
+  if (['slackOAuthStatus','slackOAuthConnect','slackOAuthDisconnect','slackOAuthConversations'].includes(method)) {
+    if (event.sender !== editor?.webContents) throw new Error('편집 창에서 Slack을 연결하세요.');
+    return request(method, method==='slackOAuthConnect'?{token:data?.token}:{});
+  }
   if (method === 'chooseNote') {
     if (event.sender !== editor?.webContents) throw new Error('편집 창에서 문서를 선택하세요.');
     const pick = await dialog.showOpenDialog(editor, {
@@ -201,11 +205,11 @@ else {
         const state = await request('state');
         const change = (method, data) => request(method, data).catch(error => dialog.showErrorBox('키맵 변경 실패', error.message));
         controls = [{label:'포커스된 앱으로 자동 전환', type:'checkbox', checked:state.automatic, click:()=>change('toggleAuto')},
-          {label:'앱 자동 전환 시 HUD 표시', type:'checkbox', checked:state.showAppSwitchHUD,
+          {label:'HUD 표시 (앱 전환 및 오류)', type:'checkbox', checked:state.showAppSwitchHUD,
             click:async item=>{
               try {
                 const next = await request('setAppSwitchHUD', {showAppSwitchHUD:item.checked});
-                if (!next.showAppSwitchHUD) dismissAppSwitchHud();
+                if (!next.showAppSwitchHUD) dismissHud();
               } catch (error) { dialog.showErrorBox('HUD 설정 변경 실패', error.message); }
             }},
           ...[{id:"unconfigured",name:"글로벌"},...state.profiles].map(profile => ({label:profile.name, type:'radio', checked:profile.id === state.profile,

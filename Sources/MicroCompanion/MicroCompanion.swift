@@ -54,6 +54,7 @@ import MicroCore
     var feedback = ""
 
     private func hud(_ subtitle: String, changes:[[String:String]] = [], fromAppSwitch: Bool = false) {
+        guard appSwitchHUD.isEnabled else { return }
         let event:[String:Any] = ["event":"hud", "title":title(profile), "subtitle":subtitle, "keys":changes, "fromAppSwitch":fromAppSwitch]
         if var bytes = try? JSONSerialization.data(withJSONObject:event) {
             bytes.append(10)
@@ -113,6 +114,7 @@ import MicroCore
         (1...6).first { value == "allRecent."+String($0) }.map { $0-1 }
     }
     private func globalDefault(_ key:String) -> String {
+        if key == "K11" { return "system.dictation" }
         guard let index=KeyMap.keys.prefix(6).firstIndex(of:key) else { return "none" }
         return "allRecent."+String(index+1)
     }
@@ -498,6 +500,27 @@ import MicroCore
             }
             return
         }
+        if binding == "system.dictation" {
+            guard micProfile == nil else { return }
+            // The global action targets the actual focused input, not the saved profile.
+            // No app launch, focus stealing, or automatic submission.
+            do {
+                let input = try T3Controls.focusedInput()
+                if AppProfile.codex.bundleIDs.contains(input.bundle), input.editor.identifier.contains("prosemirror") {
+                    codexDictation = try CodexControls.startDictation()
+                    micProfile = .codex
+                } else if AppProfile.orca.bundleIDs.contains(input.bundle), let action=OrcaCatalog.byBinding["orca.voice.dictation"] {
+                    releaseOrcaDictation = try OrcaControls.press(action)
+                    micProfile = .orca
+                } else {
+                    t3Dictation = try T3Controls.startSystemDictation(root:input.root,editor:input.editor,pid:input.pid)
+                    micProfile = profile
+                }
+                micKeys.insert(code)
+                feedback = ""
+            } catch { feedback = error.localizedDescription; hud(feedback) }
+            return
+        }
         if MacActions.system[binding] != nil || ApplicationMenu.path(binding) != nil {
             do {
                 if let path = ApplicationMenu.path(binding) { try ApplicationMenu.perform(path,profile:profile) }
@@ -810,7 +833,7 @@ import MicroCore
     struct Request: Decodable {
         let id: Int
         let method: String
-        let input, binding, target, profile, scope: String?
+        let input, binding, target, profile, scope, token: String?
         let volume, sleep, brightness: Int?
         let styles: [String]?
         let archive: KeymapArchive?
@@ -873,6 +896,12 @@ import MicroCore
             case "controlPermission", "requestControlPermission":
                 result["value"] = ControlPermission.status(requestPrompt:r.method == "requestControlPermission")
             case "state": result["value"] = state()
+            case "slackOAuthStatus": result["value"] = try SlackOAuth.status()
+            case "slackOAuthConnect":
+                guard let token=r.token else { throw CompanionError("Slack OAuth 토큰을 입력하세요.") }
+                result["value"] = try await SlackOAuth.store(token)
+            case "slackOAuthDisconnect": result["value"] = try SlackOAuth.disconnect()
+            case "slackOAuthConversations": result["value"] = try await SlackOAuth.conversations()
             case "readLighting","saveLighting":
                 let current = palette ?? .initial
                 if r.method == "saveLighting" {

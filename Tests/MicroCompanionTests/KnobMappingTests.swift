@@ -16,6 +16,13 @@ final class KnobMappingTests: XCTestCase {
         XCTAssertNil(MacActions.adjacentFavorite(forward:true,current:nil,apps:[:]))
     }
 
+    func testVoiceInputIsAssignableInGlobalAndAppLayers() throws {
+        XCTAssertNotNil(MacActions.system["system.dictation"])
+        try KeymapArchive(global:["K11":"system.dictation"],version:2,profiles:["app.com.tinyspeck.slackmacgap":["K11":"system.dictation"]],claudeSlots:nil).validate()
+        XCTAssertEqual(AppProfile.codex.defaultBinding("K11"),"agent.mic")
+        XCTAssertEqual(AppProfile.orca.defaultBinding("K11"),"orca.voice.dictation")
+    }
+
     func testNavigationActionsAreAvailableInBothLayers() throws {
         for action in ["system.scrollUp","system.scrollDown","system.pageUp","system.pageDown","apps.nextFavorite","apps.previousFavorite"] {
             try KeymapArchive(global:["ENC_CW":action],version:2,profiles:["cmux":["K07":action]],claudeSlots:nil).validate()

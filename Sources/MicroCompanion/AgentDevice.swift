@@ -237,9 +237,11 @@ final class AgentHID {
             case 2: try command("AMKEYMODE", "sessions")
             default:
                 if let nextAlert { self.nextAlert = nil; try command("KBALERT",nextAlert) }
-                else if let frame, frame != sentFrame { try command("AMFRAME", frame) }
-                else if let selected, selected != sentSelected { try command("AMSELECT", selected) }
+                else if !supportsKeyLighting, let frame, frame != sentFrame { try command("AMFRAME", frame) }
+                else if !supportsKeyLighting, let selected, selected != sentSelected { try command("AMSELECT", selected) }
                 else {
+                    // KBLED firmware: AMFRAME overwrites all six slots with factory colors.
+                    // Use only final per-target styles; keep AMFRAME/AMSELECT for legacy firmware.
                     if supportsKeyLighting, let desired = wantedLighting {
                         let sendStyle = sendReady ? "13:00FF00:4:65:35" : "13:000000:0:0:0"
                         let styles = [sendStyle] + desired.palette.agentStyles(states:desired.states, selected:desired.selected, includeAmbient:true)

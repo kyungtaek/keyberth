@@ -275,7 +275,7 @@ function draft() {
   if(!drafts.has(draftKey())) drafts.set(draftKey(),fromBinding(binding(selected)));
   return drafts.get(draftKey());
 }
-function defaultForKey() {return globalEdit()?(/^K0[1-6]$/.test(selected)?'allRecent.'+Number(selected.slice(1)):'none'):catalog.appDefaults?.[editProfile]?.[selected] || 'none';}
+function defaultForKey() {return globalEdit()?(/^K0[1-6]$/.test(selected)?'allRecent.'+Number(selected.slice(1)):selected==='K11'?'system.dictation':'none'):catalog.appDefaults?.[editProfile]?.[selected] || 'none';}
 function renderMapping() {
   const saved=binding(selected), d=drafts.get(draftKey())||fromBinding(saved);
   for(const [id,b] of buttons) {
@@ -738,7 +738,22 @@ function show(name){
 }
 for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>show(b.dataset.view);
 $('openEditor').onclick=()=>show('mapping');
-$('destinationMode').onclick=()=>{draft().mode='destination';renderMapping();$('destinationLink').focus();};
+let slackChoices=[];
+function renderSlackChoices() {
+  const q=$('slackSearch').value.toLocaleLowerCase();
+  $('slackChoices').replaceChildren(new Option('대화를 선택하세요…',''),...slackChoices.filter(x=>x.name.toLocaleLowerCase().includes(q)).map(x=>new Option(x.name,x.url)));
+}
+function slackStatus(value) {
+  $('slackOAuthStatus').textContent=value.connected ? (value.team?'연결됨 · '+value.team:'토큰 저장됨 · 불러오기 시 검증') : '미연결 · 링크 등록 가능';
+  $('slackLoad').disabled=!value.connected;
+  $('slackDisconnect').disabled=!value.connected;
+}
+$('destinationMode').onclick=()=>{draft().mode='destination';renderMapping();$('destinationLink').focus();api('slackOAuthStatus').then(slackStatus).catch(fail);};
+$('slackConnect').onclick=async()=>{const token=$('slackToken').value;$('slackToken').value='';try{slackStatus(await api('slackOAuthConnect',{token}));}catch(e){fail(e);}};
+$('slackDisconnect').onclick=async()=>{try{slackStatus(await api('slackOAuthDisconnect'));slackChoices=[];renderSlackChoices();$('slackChoices').hidden=true;$('slackSearch').hidden=true;}catch(e){fail(e);}};
+$('slackLoad').onclick=async()=>{try{slackChoices=await api('slackOAuthConversations');renderSlackChoices();$('slackChoices').hidden=false;$('slackSearch').hidden=false;}catch(e){fail(e);}};
+$('slackSearch').oninput=renderSlackChoices;
+$('slackChoices').onchange=e=>{if(e.target.value){draft().destination=e.target.value;renderMapping();}};
 $('destinationLink').oninput=e=>{draft().destination=e.target.value;renderMapping();};
 $('noteMode').onclick=()=>{draft().mode='note';renderMapping();};
 $('chooseNote').onclick=async()=>{
