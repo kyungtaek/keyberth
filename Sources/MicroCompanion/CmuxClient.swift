@@ -74,6 +74,13 @@ enum CmuxClient {
 
 extension CmuxClient {
     static func perform(_ input: DeckInput, override: String?) async throws {
+        if let navigation = CmuxNavigationAction.binding(input, override: override) {
+            let location = try CmuxNavigationLocation.decodeIdentity(run(["--json", "--id-format", "uuids", "identify", "--no-caller"]))
+            let list = try navigation.listCommand(at: location).map { try run($0) }
+            // No neighboring workspace/tab means there is nowhere to move.
+            if let command = try navigation.command(at: location, list: list) { _ = try run(command) }
+            return
+        }
         let live = try list()
         let focused = try focusedID()
         guard let index = live.firstIndex(where: { $0.id == focused }) else { throw CompanionError("활성 cmux 터미널이 없습니다.") }
@@ -102,8 +109,6 @@ extension CmuxClient {
             case "agent.stop": try await send("ctrl+c",to:target)
             case "agent.wake","agent.hibernate":
                 _ = try run(["agent-hibernation",override == "agent.wake" ? "wake" : "hibernate",target.id.uuidString])
-            case "agent.splitRight","agent.splitDown":
-                _ = try run(["new-split",override == "agent.splitRight" ? "right" : "down","--focus","true"] + surface)
             default: try await send(override,to:target)
             }
             return
@@ -113,9 +118,7 @@ extension CmuxClient {
             try focus(live[(index + live.count + step) % live.count])
         case .direction(let direction):
             try focusNeighbor(direction, target, workspace)
-        case .key(7): _ = try run(["new-workspace", "--window", target.window.uuidString, "--focus", "true"])
         case .key(8), .key(9): try reply(to: target, approve: input == .key(8), surface: surface)
-        case .key(10): _ = try run(["right-sidebar", "show"] + workspace)
         case .key(11): try await send("space", to: target)
         case .key(12):
             let record = try CodexBinding.recordForFork(target, surface: surface)

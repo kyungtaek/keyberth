@@ -68,7 +68,9 @@ public enum AppProfile: RawRepresentable, Hashable, CaseIterable {
         }
         if self == .cmux {
             return ["agent.recommended":"추천 항목 선택", "agent.stop":"터미널 작업 중단 (SIGINT)", "agent.wake":"최대 절전 에이전트 깨우기",
-                    "agent.hibernate":"에이전트 최대 절전", "agent.splitRight":"오른쪽 터미널 분할", "agent.splitDown":"아래 터미널 분할"]
+                    "agent.hibernate":"에이전트 최대 절전"].merging(
+                Dictionary(uniqueKeysWithValues: CmuxNavigationAction.allCases.map { ($0.rawValue, $0.title) })
+            ) { first, _ in first }
         }
         guard hasRecentSessions else { return [:] }
         var entries = Dictionary(uniqueKeysWithValues: (1...6).map { ("recent.\($0)", "최근 세션 \($0)") })

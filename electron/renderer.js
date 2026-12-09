@@ -232,7 +232,14 @@ function buildFunctions(profile,currentMappings={...state?.globalMappings,...ove
     if(profile==='obsidian') groups.push(['Obsidian', [['cmd+o','빠른 전환'],['cmd+p','명령 팔레트'],['cmd+n','새 노트']]]);
     groups.push(['편집 · 이동', desktopFunctions.filter(([id])=>id!=='cmd+d'||profile==='claude')], ['기타',[['none','미할당']]]);
   }
-  if(profile==='cmux') groups.unshift(['대화 제어',Object.entries(catalog.agentActions.cmux)]);
+  if(profile==='cmux') {
+    const actions=Object.entries(catalog.agentActions.cmux);
+    const navigation=actions.filter(([id])=>id.startsWith('agent.cmux.') || id.startsWith('agent.split'));
+    groups.unshift(['대화 제어',actions.filter(([id])=>!navigation.some(([navID])=>navID===id))],
+      ['워크스페이스 · 탭 이동',navigation.filter(([id])=>!id.includes('sidebar') && !id.includes('split'))],
+      ['사이드 패널',navigation.filter(([id])=>id.includes('sidebar'))],
+      ['패널 분할',navigation.filter(([id])=>id.includes('split'))]);
+  }
   const shared=Array.from({length:6},(_,i)=>['allRecent.'+(i+1),'통합 최근 세션 '+(i+1)]);
   if(globalEdit() || profile==='unconfigured') groups=[['기타',[['none','미할당']]]];
   groups.unshift(['통합 최근 세션',shared]);

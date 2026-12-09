@@ -18,7 +18,7 @@ public enum DeckInput: Equatable {
 }
 
 public enum Deck {
-    public static let labels = ["새 워크스페이스", "이번 요청 승인", "요청 거부", "오른쪽 사이드 패널", "스페이스", "오른쪽에 대화 포크", "엔터"]
+    public static let labels = ["새 워크스페이스", "이번 요청 승인", "요청 거부", "오른쪽 사이드 패널 전환", "스페이스", "오른쪽에 대화 포크", "엔터"]
 
     public static func recent(live: [CmuxTarget], history: [UUID]) -> [CmuxTarget] {
         var used = Set<UUID>()
