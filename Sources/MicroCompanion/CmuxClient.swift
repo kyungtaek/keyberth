@@ -32,6 +32,9 @@ enum CmuxClient {
     static func list() throws -> [CmuxTarget] {
         try CmuxTarget.targets(run(["--json", "--id-format", "uuids", "tree", "--all"]))
     }
+    static func sessionRecords() throws -> CmuxSessionRecords {
+        try JSONDecoder().decode(CmuxSessionRecords.self,from:run(["sessions","list","--json","--limit","1000"]))
+    }
     static func focusedID() throws -> UUID {
         struct Focus: Decodable { let surface_id: UUID }
         struct Identity: Decodable { let focused: Focus }

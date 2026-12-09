@@ -22,6 +22,13 @@ final class SessionActivityTests: XCTestCase {
         XCTAssertNil(sample(.active))
         XCTAssertNil(sample(.attention,"b",80))
     }
+    func testCmuxAuthoritativeTimestampRepairsPreviouslyInflatedRank() {
+        var activity = SessionActivity(entries:["cmux/id":.init(state:SessionLight.running.rawValue,revision:nil,time:999)])
+        XCTAssertEqual(activity.observeCmux(id:"cmux/id",light:.done,revision:"session/turn",updated:10,now:1000),10)
+        XCTAssertEqual(activity.observeCmux(id:"cmux/id",light:.done,revision:"session/turn",updated:10,now:2000),10)
+        XCTAssertEqual(activity.observeCmux(id:"cmux/id",light:.running,revision:"session/next",updated:15,now:3000),15)
+    }
+
     func testFourthSlotKeepsRankAcrossFocusReadAndReload() throws {
         var activity = SessionActivity()
         for i in 1...6 {

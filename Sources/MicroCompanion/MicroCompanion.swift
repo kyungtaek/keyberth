@@ -35,8 +35,10 @@ import MicroCore
 @MainActor final class Companion {
     var deviceStatus = "USB 확인 대기"
     var cmuxStatus = "cmux 확인 대기"
-    var rows = [CmuxTarget?](repeating: nil, count: 6)
-    var lights = Array(repeating: SessionLight.empty, count: 6)
+    private var cmuxMonitor = CmuxMonitor()
+    private var cmuxGeneration = UUID()
+    private var rows: [CmuxTarget?] { cmuxMonitor.rows }
+    private var lights: [SessionLight] { cmuxMonitor.lights }
     private var cmuxMappings = KeyMap.savedMaps?["cmux"] ?? KeyMap.load()
     private var profiles = KeyMap.savedMaps?.filter { $0.key != "cmux" } ?? (KeyMap.preferences.dictionary(forKey: "desktopKeyMaps") as? [String:[String:String]] ?? [:])
     private var profile = AppProfile(rawValue: KeyMap.preferences.string(forKey: "selectedKeyMap") ?? "") ?? .cmux
@@ -310,14 +312,23 @@ import MicroCore
     }
     private var backgroundSessions = [AppProfile:[DesktopSession]]()
     private var collecting = false
-    private var activity = SessionActivity(entries: (KeyMap.preferences.data(forKey:"sessionActivityV1").flatMap {
-        try? JSONDecoder().decode([String:SessionActivity.Entry].self,from:$0)
-    }) ?? [:])
+    private var activity: SessionActivity = {
+        var entries = KeyMap.preferences.data(forKey:"sessionActivityV1").flatMap {
+            try? JSONDecoder().decode([String:SessionActivity.Entry].self,from:$0)
+        } ?? [:]
+        if KeyMap.preferences.integer(forKey:"cmuxRecencyVersion") < 2 {
+            // Earlier versions assigned aggregate workspace activity to every surface.
+            // Keep all other applications' recency while rebuilding cmux ranks from actual hook metadata.
+            entries = entries.filter { !$0.key.hasPrefix("cmux/") }
+        }
+        return SessionActivity(entries:entries)
+    }()
     private var persistedActivity: [String:SessionActivity.Entry]?
     private func persistActivity() {
         guard persistedActivity != activity.entries, let data=try? JSONEncoder().encode(activity.entries) else { return }
         persistedActivity=activity.entries
         KeyMap.preferences.set(data,forKey:"sessionActivityV1")
+        KeyMap.preferences.set(2,forKey:"cmuxRecencyVersion")
     }
     private func refreshCombined() {
         guard !collecting else { return }
@@ -358,7 +369,11 @@ import MicroCore
             }
         }
         return Array(result.sorted { a,b in
-            a.item.updated == b.item.updated ? a.id < b.id : a.item.updated > b.item.updated
+            let aw=CmuxMonitor.workPriority(a.item.light), bw=CmuxMonitor.workPriority(b.item.light)
+            if aw != bw { return aw > bw }
+            if a.item.updated != b.item.updated { return a.item.updated > b.item.updated }
+            if a.item.updated == 0, (a.surface?.active == true) != (b.surface?.active == true) { return a.surface?.active == true }
+            return a.id < b.id
         }.prefix(6))
     }
     private func openCombined(_ slot:CombinedSlot) async throws {
@@ -726,7 +741,7 @@ import MicroCore
             Task { @MainActor in
                 guard let self else { return }
                 if self.device?.stopped != false && !self.connecting { self.connect() }
-                else { self.refresh() }
+                self.refresh()
             }
         }
     }
@@ -741,6 +756,7 @@ import MicroCore
         timer?.invalidate()
         timer = nil
         epoch = UUID()
+        resetCmuxMonitor()
         device?.close()
         device = nil
     }
@@ -751,7 +767,6 @@ import MicroCore
         let token = UUID()
         epoch = token
         connecting = true
-        rows = Array(repeating: nil, count: 6)
         device?.close()
         device = nil
         deviceStatus = "USB 펌웨어 확인 중"
@@ -779,50 +794,61 @@ import MicroCore
             refresh()
         }
     }
+    private func resetCmuxMonitor() {
+        cmuxGeneration = UUID()
+        cmuxMonitor = CmuxMonitor()
+        cmuxStatus = "cmux 확인 대기"
+    }
     func refresh() {
         if profile == .claudeCode, deviceStatus.contains(" 연결됨 · ") { ClaudeCodeHook.heartbeat() }
         refreshDesktop()
         refreshCombined()
         guard enabled.contains(.cmux) else { return }
-        guard !refreshing, !selecting, !connecting else { return }
-        let token = epoch
+        guard !refreshing, !selecting else { return }
+        let token = cmuxGeneration
         refreshing = true
         Task {
             defer { refreshing = false }
             do {
                 let live = try await Task.detached { try CmuxClient.list() }.value
-                guard epoch == token, !selecting else { return }
+                guard cmuxGeneration == token, !selecting else { return }
                 let syncBindings = profile == .cmux
+                if syncBindings { Task.detached { CodexBinding.refresh(live) } }
                 let states = await Task.detached {
-                    if syncBindings { CodexBinding.refresh(live) }
-                    var signals: [UUID: WorkspaceSignal] = [:]
-                    for group in Dictionary(grouping: live, by: \.workspace).values {
-                        if let target = group.first { signals[target.workspace] = try? CmuxClient.signal(target) }
-                    }
-                    return live.map { row -> SessionLight in
-                        return signals[row.workspace]?.light(active: row.active) ?? .unknown
+                    let records = try? CmuxClient.sessionRecords()
+                    let groups = Dictionary(grouping:live,by:\.workspace)
+                    return live.map { row -> CmuxSessionRecords.Status? in
+                        let count = groups[row.workspace]?.count ?? 1
+                        if let known = records?.status(for:row,workspace:nil,terminalCount:count) { return known }
+                        guard count == 1, let signal = try? CmuxClient.signal(row) else { return nil }
+                        return records?.status(for:row,workspace:signal,terminalCount:count) ??
+                            .init(light:signal.light(active:row.active),updated:nil,revision:nil)
                     }
                 }.value
-                guard epoch == token else { return }
+                guard cmuxGeneration == token, !selecting else { return }
                 let cmuxFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == AppProfile.cmux.bundleIDs.first
-                let observed=Date().timeIntervalSince1970
-                let observations: [(CmuxTarget,SessionLight,Double)] = zip(live,states).map { row,state in
-                    device?.observeSession("cmux/"+row.workspace.uuidString,state)
-                    return (row,state,activity.observe(id:"cmux/"+row.id.uuidString,light:state,now:observed))
+                let observed = Date().timeIntervalSince1970
+                let observations: [CmuxMonitor.Observation] = zip(live,states).map { row,status in
+                    let id = row.id.uuidString
+                    guard let status else {
+                        if cmuxFront && row.active { completions.markViewed(id) }
+                        return .init(target:row,light:nil,updated:activity.entries["cmux/"+id]?.time ?? 0)
+                    }
+                    let state = status.light
+                    device?.observeSession("cmux/"+id,state,revision:status.revision)
+                    let updated = activity.observeCmux(id:"cmux/"+id,light:state,revision:status.revision,updated:status.updated,now:observed)
+                    let light = completions.display(state,id:id,revision:status.revision,viewed:cmuxFront && row.active)
+                    return .init(target:row,light:light,updated:updated)
                 }
-                let ranked = observations.sorted { a,b in a.2 == b.2 ? a.0.id.uuidString < b.0.id.uuidString : a.2 > b.2 }
-                rows = (0..<6).map { ranked.indices.contains($0) ? ranked[$0].0 : nil }
-                lights = (0..<6).map { index in
-                    guard ranked.indices.contains(index) else { return .empty }
-                    let (row,state,_) = ranked[index]
-                    return completions.display(state,id:row.id.uuidString,viewed:cmuxFront && row.active)
-                }
-                cmuxStatus = "cmux 연결됨 · 슬롯 \(rows.compactMap { $0 }.count)/6"
+                cmuxMonitor.publish(observations,now:ProcessInfo.processInfo.systemUptime)
+                let summary = states.contains { $0 == nil } ? "일부 작업공간 상태 확인 중" : "연결됨"
+                cmuxStatus = "cmux \(summary) · 슬롯 \(rows.compactMap { $0 }.count)/6"
             } catch {
-                guard epoch == token else { return }
-                rows = Array(repeating: nil, count: 6)
-                lights = Array(repeating: .empty, count: 6)
-                cmuxStatus = "cmux 연결 실패 · \(error.localizedDescription)"
+                guard cmuxGeneration == token, !selecting else { return }
+                cmuxMonitor.treeFailed(now:ProcessInfo.processInfo.systemUptime)
+                cmuxStatus = rows.contains { $0 != nil }
+                    ? "cmux 응답 대기 · 마지막 세션 표시 중"
+                    : "cmux 연결 실패 · \(error.localizedDescription)"
             }
             updateLights()
         }
@@ -995,7 +1021,7 @@ import MicroCore
             case "removeProfile":
                 guard let id=r.profile, let p=AppProfile(rawValue:id), enabled.contains(p) else {throw CompanionError("키맵을 확인하세요.")}
                 enabled.removeAll{$0==p}
-                if p == .cmux { cmuxMappings=[:] } else { profiles[id]=nil }
+                if p == .cmux { cmuxMappings=[:]; resetCmuxMonitor() } else { profiles[id]=nil }
                 if p == .claudeCode {
                     claudePins = [:]
                     claudeSource = ""

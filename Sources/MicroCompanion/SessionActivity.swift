@@ -28,6 +28,22 @@ struct SessionActivity {
         if previous != entry { entries[id] = entry }
         return entry.time
     }
+    mutating func observeCmux(id:String, light:SessionLight, revision:String? = nil, updated:Double?, now:Double) -> Double {
+        guard light != .unknown else { return entries[id]?.time ?? 0 }
+        if let updated, updated.isFinite, updated > 0 {
+            // Hook timestamps describe real agent work, not the time this poll noticed a change.
+            let time = min(updated,now)
+            entries[id] = Entry(state:(light == .active ? SessionLight.ready : light).rawValue,revision:revision,time:time)
+            return time
+        }
+        if entries[id]?.revision != nil && revision == nil {
+            // An unbound/unknown surface does not become recent because its old binding disappeared.
+            let time = entries[id]?.time ?? 0
+            entries[id] = Entry(state:(light == .active ? SessionLight.ready : light).rawValue,revision:nil,time:time)
+            return time
+        }
+        return observe(id:id,light:light,revision:revision,now:now)
+    }
 }
 
 /// A connection starts with a silent snapshot. Track identities before any slot or focus changes.
