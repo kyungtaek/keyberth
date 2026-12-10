@@ -100,7 +100,7 @@ enum AgentDevice {
         let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let version = json?["firmwareVersion"] as? String, (version == firmware || hasKeyLighting(version)),
               json?["hardwareRevision"] as? String == "AI Micro" else {
-            throw CompanionError("지원 대상과 다른 펌웨어입니다.")
+            throw CompanionError("지원 대상과 다른 펌웨어입니다. (버전: \((json?["firmwareVersion"] as? String) ?? "미확인"), 하드웨어: \((json?["hardwareRevision"] as? String) ?? "미확인"))")
         }
         return version
     }

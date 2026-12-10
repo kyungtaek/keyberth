@@ -9,7 +9,7 @@ const { installPermissionGuide } = require('./permissions/guide.cjs');
 const page = path.join(__dirname, 'index.html');
 const helper = app.isPackaged ? path.join(process.resourcesPath, 'KeyberthBridge')
   : path.join(__dirname, '../.build/debug/MicroCompanion');
-let bridge, tray, editor, quitting = false, serial = 0;
+let bridge, bridgeRestart, tray, editor, quitting = false, serial = 0;
 const pending = new Map();
 let hud, hudTimer, hudMessage, hudReady = false;
 function showHud(message) {
@@ -56,6 +56,9 @@ function dismissHud() {
   hud.hide();
 }
 function startBridge() {
+  if (bridge || quitting) return;
+  clearTimeout(bridgeRestart);
+  bridgeRestart = null;
   const child = spawn(helper, process.argv.includes('--agent-diagnostics') ? ['--agent-diagnostics'] : [],
     { stdio: ['pipe', 'pipe', 'inherit'] });
   bridge = child;
@@ -64,11 +67,14 @@ function startBridge() {
     bridge = null;
     for (const request of pending.values()) request.reject(new Error('USB 서비스 연결이 끊겼습니다.'));
     pending.clear();
+    child.kill();
+    if (!quitting) bridgeRestart = setTimeout(startBridge, 1500);
   };
   child.on('error', ended);
   child.on('exit', ended);
   child.stdin.on('error', ended);
   createInterface({ input: child.stdout }).on('line', line => {
+    if (bridge !== child) return;
     let reply;
     try { reply = JSON.parse(line); } catch { return; }
     if (reply.event === 'hud') { showHud(reply); return; }
@@ -178,6 +184,11 @@ ipcMain.handle('command', async (event, method, data) => {
     throw new Error('Obsidian 보관함 안의 Markdown 문서를 선택하세요.');
   }
   if (method === 'editor' && ['mapping','device','sessions'].includes(data?.view)) return openEditor(data.view);
+  if (method === 'setAppSwitchHUD' && editor && event.sender === editor.webContents) {
+    const next = await request(method,{showAppSwitchHUD:!!data?.showAppSwitchHUD});
+    if (!next.showAppSwitchHUD) dismissHud();
+    return next;
+  }
   if (!['state','catalog','appMenus','runningApps','applyPreset','save','select','connect','readPrefs','savePrefs','readLighting','saveLighting','activateProfile','toggleAuto','configureClaude'].includes(method)) throw new Error('Unknown command');
   const result = await request(method, data);
   return result;
@@ -194,7 +205,7 @@ else {
     tray = new Tray(icon); tray.setToolTip('Keyberth'); tray.on('click', () => openEditor());
     const permissionGuide = installPermissionGuide(request, () => editor);
     const checkUpdates = require('./updates.cjs').configureUpdates(() => { quitting = true; }, () => !firmwareProgress);
-    const items = [{ label:'키 매핑', click:()=>openEditor() }, { label:'기기 설정…', accelerator:'Cmd+,', click:()=>openEditor('device') },
+    const items = [{ label:'키 매핑', click:()=>openEditor() }, { label:'환경 설정…', accelerator:'Cmd+,', click:()=>openEditor('device') },
       firmwareControls.menu,
       {label:'권한 안내…', click:()=>{ openEditor(); permissionGuide.showOnDemand(); }},
       {label:'업데이트 확인…',click:checkUpdates}, {type:'separator'}, {label:'Keyberth 종료', role:'quit'}];

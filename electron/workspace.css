@@ -189,3 +189,29 @@ main {display:grid;grid-template-columns:minmax(315px,.85fr) minmax(470px,1.4fr)
 #firmwareHistory summary { cursor:pointer; padding:8px 0; }
 #firmwareRecord { max-width:100%; }
 #firmwareReport { max-height:220px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+/* Preferences use a stable left-hand taxonomy, not a wrapping toolbar. */
+.settingsLayout {display:grid;grid-template-columns:minmax(118px,145px) minmax(0,1fr);gap:22px;align-items:start;}
+.settingsLayout .settingTabs {display:flex;flex-direction:column;gap:22px;border:0;margin:0;padding:2px 0;}
+.settingsGroup {display:grid;gap:3px;}
+.settingsGroup h2 {font:600 12px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:#a9a9a9;margin:0 0 6px 8px;}
+.settingsLayout .settingTabs button {text-align:left;border:1px solid transparent;background:transparent;padding:8px 10px;white-space:normal;}
+.settingsLayout .settingTabs button[aria-pressed=true] {background:#33383c;border-color:#56626b;color:#edf4f8;}
+.settingsContent {min-width:0;}
+.settingsContent .settingPanel h2,.destinationEditor h3 {font-size:17px;letter-spacing:-.02em;margin:0 0 8px;font-weight:650;}
+.settingsContent .pref {flex-wrap:wrap;gap:12px;}
+.settingsContent .pref p,.settingsIntro p,.destinationEditor p {color:#aeb5bc;font-size:13px;line-height:1.55;margin:4px 0 12px;}
+.slackConnection,.destinationSection {padding:16px;border:1px solid #41464b;border-radius:9px;background:#25272a;display:flex;flex-direction:column;gap:10px;}
+.slackConnection input,.destinationEditor input,.destinationEditor select {box-sizing:border-box;width:100%;min-width:0;padding:10px 12px;border:1px solid #535a62;border-radius:6px;background:#1c1e20;color:#f0f0f0;}
+.slackConnection label,.destinationEditor label {font-size:13px;font-weight:600;}
+#slackOAuthStatus {color:#b6d4e5;font-size:13px;}
+.inlineActions {display:flex;gap:8px;flex-wrap:wrap;}
+.inlineActions button {padding:8px 12px;border-radius:6px;border:1px solid #535a62;}
+.destinationEditor {display:grid;gap:12px;overflow:auto;}
+.destinationEditor h3,.destinationEditor p {margin:0;}
+.destinationEditor [hidden],.settingsContent [hidden],.settingsContent section[hidden] {display:none!important;}
+#destinationError {color:#f1b1ab;}
+.settingsLayout button:focus-visible,.destinationEditor button:focus-visible,.destinationEditor input:focus-visible,.slackConnection input:focus-visible {outline:2px solid #91c9e5;outline-offset:2px;}
+@media(max-width:980px){.settingsLayout{grid-template-columns:minmax(100px,120px) minmax(0,1fr);gap:12px;}.settingsContent #apps{grid-template-columns:1fr;}}
+
+.destinationEditor[hidden] {display:none!important;}
+.settingsLayout .settingTabs {background:transparent;border-radius:0;backdrop-filter:none;}

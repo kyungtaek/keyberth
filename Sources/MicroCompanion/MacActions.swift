@@ -10,6 +10,29 @@ enum MacActions {
     static let targetLabels = targets.mapValues { target in
         target.profile.title + " · " + (target.mic ? "누르고 받아쓰기" : target.profile == .cmux ? "새 워크스페이스" : "새 대화")
     }
+    // Explicit global actions do not depend on the currently selected keymap.
+    static let globalAppProfiles: [AppProfile] = [.cmux,.codex,.claude,.t3,.orca,.slack]
+    static func globalActions(_ profile:AppProfile) -> [String:String] {
+        if profile.isSlack {
+            return Dictionary(uniqueKeysWithValues:zip(SlackAction.inputs,SlackAction.labels).map { ("slack."+$0.0,$0.1) } + SlackAction.views.map { ("slack."+$0.key,$0.value) })
+        }
+        return profile.agentActions.filter { id,_ in
+            !id.hasPrefix("recent.") && !["agent.mic","agent.dictate","orca.voice.dictation"].contains(id)
+        }
+    }
+    static var globalActionGroups: [[String:Any]] {
+        globalAppProfiles.map { profile in
+            ["name":profile.title,"actions":globalActions(profile).reduce(into:[String:String]()) { result, entry in
+                result["appAction:"+profile.rawValue+":"+entry.key]=entry.value
+            }]
+        }
+    }
+    static func globalAction(_ binding:String) -> (AppProfile,String)? {
+        let parts=binding.split(separator:":",maxSplits:2).map(String.init)
+        guard parts.count==3,parts[0]=="appAction",let profile=AppProfile(rawValue:parts[1]),
+              globalAppProfiles.contains(profile), globalActions(profile)[parts[2]] != nil else { return nil }
+        return (profile,parts[2])
+    }
     static let system = [
         "system.dictation":"현재 입력창 음성 입력 (누르고 말하기)",
         "system.scrollUp":"마우스 휠 위로 스크롤", "system.scrollDown":"마우스 휠 아래로 스크롤",

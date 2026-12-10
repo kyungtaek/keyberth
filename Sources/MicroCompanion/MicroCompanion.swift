@@ -342,7 +342,7 @@ import MicroCore
                         result[source]=ClaudeCodeSessions.read().map { session in
                             var item=session.item; item.updated=session.updated/1000; return item
                         }
-                    } else { result[source]=(try? DesktopSessions.read(source)) ?? [] }
+                    } else { result[source]=try? DesktopSessions.read(source) }
                 }
                 return result
             }.value
@@ -415,6 +415,7 @@ import MicroCore
     }
     private func recentIndex(_ value:String) -> Int? { (1...6).first { value == "recent."+String($0) }.map { $0-1 } }
     private var queue: [(DeckInput, CmuxTarget?, String?)] = []
+    private var targetActionInProgress=false
     private func handle(_ physical: DeckInput) {
         let code = KeyMap.code(physical)
         // Rotation is a detent, so a held binding must finish within this event.
@@ -449,6 +450,44 @@ import MicroCore
             return
         }
         if binding == "none" { return }
+        if let input=SlackAction.input(binding), SlackAction.destination(input) != nil {
+            Task {
+                do { try await SlackDesktop.perform(input); feedback = "" }
+                catch { feedback=error.localizedDescription; hud(feedback) }
+            }
+            return
+        }
+        if let (target,action)=MacActions.globalAction(binding) {
+            guard !targetActionInProgress else { return }
+            targetActionInProgress=true
+            Task {
+                defer { targetActionInProgress=false }
+                do {
+                    if target.isSlack, let input=SlackAction.input(action) {
+                        try await SlackDesktop.perform(input)
+                    } else {
+                        guard let bundle=target.bundleIDs.first else { return }
+                        try await MacActions.launch(bundle)
+                        let deadline=ProcessInfo.processInfo.systemUptime+5
+                        while NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundle {
+                            guard ProcessInfo.processInfo.systemUptime < deadline else { throw CompanionError("대상 앱을 활성화할 수 없습니다.") }
+                            try await Task.sleep(for:.milliseconds(100))
+                        }
+                        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle else { return }
+                        if target == .cmux { try await CmuxClient.perform(physical,override:action) }
+                        else if target == .t3 { try await T3Controls.perform(action,stillActive:{ NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle }) }
+                        else if target == .orca, let entry=OrcaCatalog.byBinding[action] {
+                            if let agent=OrcaControls.agent(for:entry.id) { try await OrcaControls.launchAgent(agent) }
+                            else { let release=try OrcaControls.press(entry); release() }
+                        } else if target == .codex, let step=CodexControls.PickerStep(rawValue:action) { try await CodexControls.adjust(step) }
+                        else if target == .codex && action == "agent.fork" { try await CodexControls.fork() }
+                        else { try AssistantControls.perform(action,in:target) }
+                    }
+                    feedback=""
+                } catch { feedback=error.localizedDescription; hud(feedback) }
+            }
+            return
+        }
         if let target = MacActions.targets[binding], let bundle = target.profile.bundleIDs.first {
             let token = UUID()
             if target.mic { targetPresses[code] = token }
@@ -499,7 +538,7 @@ import MicroCore
         if binding == "apps.nextFavorite" || binding == "apps.previousFavorite" {
             guard let id = MacActions.adjacentFavorite(forward:binding == "apps.nextFavorite",
                 current:NSWorkspace.shared.frontmostApplication?.bundleIdentifier,apps:MacActions.favorites) else {
-                hud("기기 설정에서 전환할 앱을 즐겨찾기에 추가하세요.")
+                hud("환경 설정에서 전환할 앱을 즐겨찾기에 추가하세요.")
                 return
             }
             Task {
@@ -730,20 +769,22 @@ import MicroCore
             MainActor.assumeIsolated { self?.follow(app?.bundleIdentifier) }
         }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in
-            Task { @MainActor in self?.connect() }
+            Task { @MainActor in self?.refresh(); self?.connect() }
         }
         follow(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, trigger:.silent)
         connect()
         composerTimer = Timer.scheduledTimer(withTimeInterval:0.4,repeats:true) { [weak self] _ in
             Task { @MainActor in self?.refreshComposer() }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 if self.device?.stopped != false && !self.connecting { self.connect() }
                 self.refresh()
             }
         }
+        if let timer { RunLoop.main.add(timer, forMode: .common) }
+        refresh()
     }
     func stop() {
         targetPresses.removeAll()
@@ -1005,7 +1046,7 @@ import MicroCore
                     OrcaControls.agent(for: action.id) == nil && (try? OrcaControls.chord(for:action,overrides:orcaOverrides ?? [:])) == nil ? binding : nil
                 }
                 result["value"] = ["profiles": profileList, "templates":AppProfile.allCases.map { ["id":$0.rawValue,"name":$0.title] }, "controls": KeyMap.controls.map { ["id": $0, "name": KeyMap.name($0), "action": KeyMap.label($0)] },
-                                   "presets":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { ($0.rawValue,KeyMap.preset($0)) }), "appDefaults":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { p in (p.rawValue,Dictionary(uniqueKeysWithValues:KeyMap.controls.map { ($0,p.defaultBinding($0)) })) }), "agentActions": Dictionary(uniqueKeysWithValues: AppProfile.allCases.map { ($0.rawValue,$0.agentActions) }), "orcaNeedsShortcut":orcaNeedsShortcut, "orcaGroups":OrcaCatalog.byBinding.mapValues(\.group), "targetActions":MacActions.targetLabels,"systemActions":MacActions.system, "favorites":MacActions.favorites, "slackActions": (Array(zip(SlackAction.inputs,SlackAction.labels)) + SlackAction.views.sorted(by:{$0.key<$1.key}).map { ($0.key,$0.value) }).map { ["id":"slack."+$0.0,"name":$0.1] }, "modifiers": FunctionKey.modifiers, "special": FunctionKey.specialKeys] as [String: Any]
+                                   "presets":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { ($0.rawValue,KeyMap.preset($0)) }), "appDefaults":Dictionary(uniqueKeysWithValues:AppProfile.allCases.map { p in (p.rawValue,Dictionary(uniqueKeysWithValues:KeyMap.controls.map { ($0,p.defaultBinding($0)) })) }), "agentActions": Dictionary(uniqueKeysWithValues: AppProfile.allCases.map { ($0.rawValue,$0.agentActions) }), "orcaNeedsShortcut":orcaNeedsShortcut, "orcaGroups":OrcaCatalog.byBinding.mapValues(\.group), "targetActions":MacActions.targetLabels,"globalAppActions":MacActions.globalActionGroups,"systemActions":MacActions.system, "favorites":MacActions.favorites, "slackActions": (Array(zip(SlackAction.inputs,SlackAction.labels)) + SlackAction.views.sorted(by:{$0.key<$1.key}).map { ($0.key,$0.value) }).map { ["id":"slack."+$0.0,"name":$0.1] }, "modifiers": FunctionKey.modifiers, "special": FunctionKey.specialKeys] as [String: Any]
             case "addProfile":
                 let next:AppProfile
                 if let path=r.target, path.hasSuffix(".app"), let id=Bundle(url:URL(fileURLWithPath:path))?.bundleIdentifier {

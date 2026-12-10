@@ -86,6 +86,7 @@ const menuProfiles = new Set(['codex','t3','cmux']);
 let availableFunctions = new Map();
 let runningApps = {};
 function storedActionLabel(id) {
+  if(id.startsWith('appAction:')) { for(const group of catalog.globalAppActions||[]) if(group.actions[id]) return group.name+' · '+group.actions[id]; }
   if (id.startsWith('menu:')) {
     try {return JSON.parse(id.slice(5)).join(' › ');} catch {return id;}
   }
@@ -124,7 +125,7 @@ function actionText(value,profile=editProfile) {
     return 'Slack · '+(url.searchParams.get('id') || url.pathname.split('/').pop());
   }
   if(value.startsWith(notePrefix)) return noteTitle(value);
-  return catalog.agentActions[profile]?.[value] || availableFunctions.get(value) || storedActionLabel(value) || (profile==='cmux' && byId.get(value)?.action) || '사용자 단축키';
+  return storedActionLabel(value) || catalog.agentActions[profile]?.[value] || availableFunctions.get(value) || (profile==='cmux' && byId.get(value)?.action) || '사용자 단축키';
 }
 const actionIcons = {
   K07: 'workspace', K08: 'approve', K09: 'deny', K10: 'sidebar',
@@ -241,7 +242,7 @@ function buildFunctions(profile,currentMappings={...state?.globalMappings,...ove
       ['패널 분할',navigation.filter(([id])=>id.includes('split'))]);
   }
   const shared=Array.from({length:6},(_,i)=>['allRecent.'+(i+1),'통합 최근 세션 '+(i+1)]);
-  if(globalEdit() || profile==='unconfigured') groups=[['기타',[['none','미할당']]]];
+  if(globalEdit() || profile==='unconfigured') groups=[['기타',[['none','미할당']]],...(catalog.globalAppActions||[]).map(group=>[group.name,Object.entries(group.actions).sort((a,b)=>a[1].localeCompare(b[1]))])];
   groups.unshift(['통합 최근 세션',shared]);
   const menus=Object.entries(!globalEdit() && appMenus.get(profile)||{}).sort((a,b)=>a[1].localeCompare(b[1]));
   const byMenu=new Map();
@@ -335,7 +336,7 @@ function renderMapping() {
 
   $('current').textContent=actionText(saved);
   $('noteMode').hidden=!( !globalEdit() && editProfile==='obsidian' && /^K0[1-6]$/.test(selected));
-  $('destinationMode').hidden=globalEdit() || !isSlackProfile(editProfile);
+  $('destinationMode').hidden=!globalEdit() && !isSlackProfile(editProfile);
   $('destinationMode').setAttribute('aria-pressed',String(d.mode==='destination'));
   $('destinationFields').hidden=d.mode!=='destination';
   if($('destinationLink').value!==(d.destination||''))$('destinationLink').value=d.destination||'';
@@ -422,6 +423,7 @@ function renderState(next) {
   if(profilesChanged || assignmentsChanged)buildFunctions(editProfile);
   $('activeName').textContent=next.profiles.find(p=>p.id===next.profile)?.name || '글로벌';
   $('manageProfile').onchange();
+  $('hudSetting').textContent=next.showAppSwitchHUD?'표시':'표시 안 함'; $('hudSetting').setAttribute('aria-pressed',String(!!next.showAppSwitchHUD));
   $('auto').textContent='자동 전환 '+(next.automatic?'켬':'끔'); $('auto').setAttribute('aria-pressed',String(next.automatic));
   $('firmwareConnection').textContent=next.usb || '연결 대기';
   $('usb').textContent=next.usb;$('cmux').textContent=next.cmux;
@@ -681,10 +683,12 @@ function settingsPanel(id) {
     tab.setAttribute('aria-pressed',String(selected));
     $(tab.dataset.panel).hidden=!selected;
   }
+  if(id==='slackSettingsPanel')api('slackOAuthStatus').then(slackStatus).catch(fail);
   renderPreview();
 }
 for(const tab of document.querySelectorAll('[data-panel]')) tab.onclick=()=>settingsPanel(tab.dataset.panel);
 settingsPanel('hardware');
+$('hudSetting').onclick=async()=>{try{renderState(await api('setAppSwitchHUD',{showAppSwitchHUD:!state.showAppSwitchHUD}));}catch(e){fail(e);}};
 $('editKeyLight').onclick=()=>{
   selectLightTarget(Number(selected.slice(1)));
   settingsPanel('hardware');
@@ -752,10 +756,12 @@ function renderSlackChoices() {
 }
 function slackStatus(value) {
   $('slackOAuthStatus').textContent=value.connected ? (value.team?'연결됨 · '+value.team:'토큰 저장됨 · 불러오기 시 검증') : '미연결 · 링크 등록 가능';
+  $('slackLookupStatus').textContent=value.connected?'연결된 워크스페이스의 대화를 검색합니다.':'목록 조회에는 Slack 연동이 필요합니다. 링크는 바로 등록할 수 있습니다.';
   $('slackLoad').disabled=!value.connected;
   $('slackDisconnect').disabled=!value.connected;
 }
 $('destinationMode').onclick=()=>{draft().mode='destination';renderMapping();$('destinationLink').focus();api('slackOAuthStatus').then(slackStatus).catch(fail);};
+$('slackSettings').onclick=()=>{settingsPanel('slackSettingsPanel');show('device');};
 $('slackConnect').onclick=async()=>{const token=$('slackToken').value;$('slackToken').value='';try{slackStatus(await api('slackOAuthConnect',{token}));}catch(e){fail(e);}};
 $('slackDisconnect').onclick=async()=>{try{slackStatus(await api('slackOAuthDisconnect'));slackChoices=[];renderSlackChoices();$('slackChoices').hidden=true;$('slackSearch').hidden=true;}catch(e){fail(e);}};
 $('slackLoad').onclick=async()=>{try{slackChoices=await api('slackOAuthConversations');renderSlackChoices();$('slackChoices').hidden=false;$('slackSearch').hidden=false;}catch(e){fail(e);}};
