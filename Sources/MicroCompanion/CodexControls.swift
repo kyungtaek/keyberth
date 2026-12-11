@@ -35,8 +35,9 @@ enum CodexControls {
         guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x),Float(point.y),&hit) == .success,
               let hit, AppNode(element:hit).ancestors.contains(where:{ CFEqual($0.element,button.element) }) ||
                   (allowContainer && AppNode(element:hit).role == "AXGroup" && button.node("AXWindow").map { window in AppNode(element:hit).ancestors.contains { CFEqual($0.element,window.element) } } == true),
-              let down = CGEvent(mouseEventSource:nil,mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
-              let up = CGEvent(mouseEventSource:nil,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else { return false }
+              let source = SyntheticInput.source(),
+              let down = CGEvent(mouseEventSource:source,mouseType:.leftMouseDown,mouseCursorPosition:point,mouseButton:.left),
+              let up = CGEvent(mouseEventSource:source,mouseType:.leftMouseUp,mouseCursorPosition:point,mouseButton:.left) else { return false }
         down.post(tap:.cghidEventTap)
         up.post(tap:.cghidEventTap)
         return true

@@ -88,7 +88,8 @@ enum MacActions {
     @MainActor static func perform(_ action:String) throws {
         if action == "system.scrollUp" || action == "system.scrollDown" {
             guard CGPreflightPostEventAccess() else { throw CompanionError("손쉬운 사용 권한이 필요합니다.") }
-            guard let event = CGEvent(scrollWheelEvent2Source:nil,units:.line,wheelCount:1,
+            guard let source = SyntheticInput.source(),
+                  let event = CGEvent(scrollWheelEvent2Source:source,units:.line,wheelCount:1,
                                       wheel1:action == "system.scrollUp" ? 1 : -1,wheel2:0,wheel3:0) else {
                 throw CompanionError("스크롤 입력을 만들 수 없습니다.")
             }
@@ -113,8 +114,9 @@ enum MacActions {
             let parameters = (shortcut?["value"] as? [String:Any])?["parameters"] as? [Int]
             let values = parameters ?? [52,21,Int(CGEventFlags([.maskCommand,.maskShift]).rawValue)]
             guard values.count == 3, let code = UInt16(exactly:values[1]), code < 128, values[2] >= 0,
-                  let down=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:true),
-                  let up=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:false) else { throw CompanionError("스크린샷 단축키를 확인하세요.") }
+                  let source = SyntheticInput.source(),
+                  let down=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:true),
+                  let up=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:false) else { throw CompanionError("스크린샷 단축키를 확인하세요.") }
             down.flags=CGEventFlags(rawValue:UInt64(values[2]))
             up.flags=down.flags
             down.post(tap:.cghidEventTap)
@@ -132,12 +134,15 @@ enum MacActions {
         ]
         if let key = mediaKeys[action] {
             guard CGPreflightPostEventAccess() else { throw CompanionError("손쉬운 사용 권한이 필요합니다.") }
-            for phase in [0xA,0xB] {
+            guard let source = SyntheticInput.source() else { throw CompanionError("입력 소스를 만들 수 없습니다.") }
+            let events = try [0xA,0xB].map { phase -> CGEvent in
                 guard let event = NSEvent.otherEvent(with:.systemDefined,location:.zero,modifierFlags:[],
                     timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:0,context:nil,subtype:8,
                     data1:key << 16 | phase << 8,data2:-1)?.cgEvent else { throw CompanionError("미디어 키를 전송할 수 없습니다.") }
-                event.post(tap:.cghidEventTap)
+                event.setSource(source)
+                return event
             }
+            events.forEach { $0.post(tap:.cghidEventTap) }
             return
         }
         guard let app = NSWorkspace.shared.frontmostApplication,

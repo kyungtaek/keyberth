@@ -37,8 +37,9 @@ enum DesktopShortcut {
         guard CGPreflightPostEventAccess() else {
             throw CompanionError("macOS 손쉬운 사용에서 Keyberth의 키 입력 권한이 필요합니다.")
         }
-        guard let down = CGEvent(keyboardEventSource:nil, virtualKey:code, keyDown:true),
-              let up = CGEvent(keyboardEventSource:nil, virtualKey:code, keyDown:false) else {
+        guard let source = SyntheticInput.source(),
+              let down = CGEvent(keyboardEventSource:source, virtualKey:code, keyDown:true),
+              let up = CGEvent(keyboardEventSource:source, virtualKey:code, keyDown:false) else {
             throw CompanionError("키 이벤트를 만들 수 없습니다.")
         }
         let modifiers = chord.components(separatedBy:"+").dropLast().reduce(CGEventFlags()) { $0.union(flags[$1]!) }

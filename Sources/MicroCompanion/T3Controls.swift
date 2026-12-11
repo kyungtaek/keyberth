@@ -84,8 +84,9 @@ import MicroCore
                 throw CompanionError("입력창의 포커스가 바뀌었습니다. 받아쓰기 상태를 확인하세요.")
             }
             // Dictation runs in the system input method, before events reach T3.
-            guard let down = CGEvent(keyboardEventSource:nil,virtualKey:53,keyDown:true),
-                  let up = CGEvent(keyboardEventSource:nil,virtualKey:53,keyDown:false) else {
+            guard let source = SyntheticInput.source(),
+                  let down = CGEvent(keyboardEventSource:source,virtualKey:53,keyDown:true),
+                  let up = CGEvent(keyboardEventSource:source,virtualKey:53,keyDown:false) else {
                 throw CompanionError("받아쓰기 종료 키를 만들 수 없습니다.")
             }
             down.flags = []
