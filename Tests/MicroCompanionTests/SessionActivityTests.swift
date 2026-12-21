@@ -24,9 +24,9 @@ final class SessionActivityTests: XCTestCase {
     }
     func testCmuxAuthoritativeTimestampRepairsPreviouslyInflatedRank() {
         var activity = SessionActivity(entries:["cmux/id":.init(state:SessionLight.running.rawValue,revision:nil,time:999)])
-        XCTAssertEqual(activity.observeCmux(id:"cmux/id",light:.done,revision:"session/turn",updated:10,now:1000),10)
-        XCTAssertEqual(activity.observeCmux(id:"cmux/id",light:.done,revision:"session/turn",updated:10,now:2000),10)
-        XCTAssertEqual(activity.observeCmux(id:"cmux/id",light:.running,revision:"session/next",updated:15,now:3000),15)
+        XCTAssertEqual(activity.observeWork(id:"cmux/id",light:.done,revision:"session/turn",updated:10,now:1000),10)
+        XCTAssertEqual(activity.observeWork(id:"cmux/id",light:.done,revision:"session/turn",updated:10,now:2000),10)
+        XCTAssertEqual(activity.observeWork(id:"cmux/id",light:.running,revision:"session/next",updated:15,now:3000),15)
     }
 
     func testFourthSlotKeepsRankAcrossFocusReadAndReload() throws {

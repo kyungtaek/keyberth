@@ -35,18 +35,28 @@ enum CmuxClient {
     static func sessionRecords() throws -> CmuxSessionRecords {
         try JSONDecoder().decode(CmuxSessionRecords.self,from:run(["sessions","list","--json","--limit","1000"]))
     }
+    static func recentSessions(_ live:[CmuxTarget]) throws -> [(CmuxTarget,CmuxSessionRecords.Status)] {
+        let current: CmuxCurrent?
+        do {
+            let data = try run(["current","--json","--limit","200"])
+            current = try JSONDecoder().decode(CmuxCurrent.self, from:data)
+        } catch where error.localizedDescription.lowercased().contains("unknown command") {
+            current = nil
+        }
+        let records = try sessionRecords()
+        return live.compactMap { surface in
+            guard let status = records.status(for:surface,current:current) else { return nil }
+            var target = surface
+            target.agentSessionID = status.sessionID
+            return (target,status)
+        }
+    }
+
     static func focusedID() throws -> UUID {
         struct Focus: Decodable { let surface_id: UUID }
         struct Identity: Decodable { let focused: Focus }
         let data = try run(["--json","--id-format","uuids","identify","--no-caller"])
         return try JSONDecoder().decode(Identity.self,from:data).focused.surface_id
-    }
-    static func signal(_ target: CmuxTarget) throws -> WorkspaceSignal {
-        let data = try run(["--json", "--id-format", "uuids", "workspace", "status",
-                            "--workspace", target.workspace.uuidString, "--window", target.window.uuidString])
-        let signal = try JSONDecoder().decode(WorkspaceSignal.self, from: data)
-        guard signal.workspace_id == target.workspace else { throw CompanionError("작업공간 상태 불일치") }
-        return signal
     }
     static func send(_ chord: String, to target: CmuxTarget) async throws {
         guard let key = FunctionKey.shortcut(chord),
@@ -62,7 +72,12 @@ enum CmuxClient {
                      target.workspace.uuidString, "--surface", target.id.uuidString, key == "space" ? " " : key])
     }
     static func focus(_ target: CmuxTarget) throws {
-        guard try list().contains(where: { $0.sameLocation(as: target) }) else { throw CompanionError("세션이 종료되거나 이동했습니다.") }
+        let live = try list()
+        guard let surface = live.first(where:{ $0.sameLocation(as:target) }),
+              let expected = target.agentSessionID,
+              try recentSessions([surface]).first?.0.agentSessionID == expected else {
+            throw CompanionError("cmux 대화가 종료되거나 변경됐습니다. 최근 세션을 확인하세요.")
+        }
         let window = ["--window", target.window.uuidString]
         let workspace = ["--workspace", target.workspace.uuidString] + window
         _ = try run(["select-workspace"] + workspace)
@@ -71,6 +86,7 @@ enum CmuxClient {
             _ = try run(["-a", "/Applications/cmux.app"], executable: "/usr/bin/open")
         }
         _ = try run(["focus-window"] + window)
+        guard try focusedID() == target.id else { throw CompanionError("선택한 cmux 패널로 이동하지 못했습니다.") }
         _ = try run(["trigger-flash","--surface",target.id.uuidString] + workspace)
     }
 }
@@ -118,7 +134,10 @@ extension CmuxClient {
         }
         switch input {
         case .turn(let step):
-            try focus(live[(index + live.count + step) % live.count])
+            let sessions = try recentSessions(live).map { $0.0 }
+            guard !sessions.isEmpty else { throw CompanionError("열려 있는 cmux 대화가 없습니다.") }
+            let position = sessions.firstIndex { $0.id == focused } ?? (step > 0 ? -1 : 0)
+            try focus(sessions[(position + sessions.count + step) % sessions.count])
         case .direction(let direction):
             try focusNeighbor(direction, target, workspace)
         case .key(8), .key(9): try reply(to: target, approve: input == .key(8), surface: surface)

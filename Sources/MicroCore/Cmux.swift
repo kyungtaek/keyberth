@@ -8,6 +8,9 @@ public struct CmuxTarget: Equatable, Identifiable {
     public let active: Bool
     public internal(set) var tty: String? = nil
 
+    public var agentSessionID: String?
+    public var slotID: String { id.uuidString + (agentSessionID.map { "/" + $0 } ?? "") }
+
     public static func targets(_ data: Data) throws -> [Self] {
         struct Tree: Decodable { let windows: [Window] }
         struct Window: Decodable { let id: UUID; let workspaces: [Workspace] }
@@ -17,7 +20,7 @@ public struct CmuxTarget: Equatable, Identifiable {
         var targets: [Self] = []
         for window in try JSONDecoder().decode(Tree.self, from: data).windows {
             for workspace in window.workspaces {
-                for surface in workspace.panes.flatMap(\.surfaces) where ["terminal", "agent-session"].contains(surface.type) {
+                for surface in workspace.panes.flatMap(\.surfaces) where ["terminal", "agent-session", "agentSession"].contains(surface.type) {
                     targets.append(Self(id: surface.id, window: window.id, workspace: workspace.id,
                                         title: "\(workspace.title) · \(surface.title ?? surface.type)", active: surface.active == true, tty: surface.tty))
                 }

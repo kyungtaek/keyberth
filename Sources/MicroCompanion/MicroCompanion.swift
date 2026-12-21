@@ -181,7 +181,12 @@ import MicroCore
             (previous == nil && t3HighWater > 0 && item.updated > t3HighWater) ||
             (previous != nil && (previous?.state == SessionLight.running.rawValue ||
              previous?.state == SessionLight.attention.rawValue || (previous?.revision != nil && previous?.revision != item.completionRevision))))
-        result.updated = activity.observe(id:source.rawValue+"/"+item.url.absoluteString, light:item.light, revision:item.completionRevision, initialTime:item.updated, workTime:source == .codex || source == .t3 || source == .orca ? item.updated : nil, now:now)
+        if source == .codex {
+            result.updated = activity.observeWork(id:source.rawValue+"/"+item.url.absoluteString, light:item.light,
+                revision:item.completionRevision,updated:item.updated,now:now)
+        } else {
+            result.updated = activity.observe(id:source.rawValue+"/"+item.url.absoluteString, light:item.light, revision:item.completionRevision, initialTime:item.updated, workTime:source == .t3 || source == .orca ? item.updated : nil, now:now)
+        }
         result.light = completions.display(item.light, id:item.url.absoluteString, revision:item.completionRevision, newlyCompleted:newlyCompleted)
         return result
     }
@@ -196,7 +201,10 @@ import MicroCore
             }
         }
         return observed.sorted { a,b in
-            a.updated == b.updated ? a.url.absoluteString < b.url.absoluteString : a.updated > b.updated
+            if source == .codex, CmuxMonitor.workPriority(a.light) != CmuxMonitor.workPriority(b.light) {
+                return CmuxMonitor.workPriority(a.light) > CmuxMonitor.workPriority(b.light)
+            }
+            return a.updated == b.updated ? a.url.absoluteString < b.url.absoluteString : a.updated > b.updated
         }
     }
     private var selectedRequest: String?
@@ -230,6 +238,12 @@ import MicroCore
                 }]
     }
     private func openSession(_ item:DesktopSession, source:AppProfile) async throws {
+        if source == .codex {
+            let live = try await Task.detached { try DesktopSessions.read(.codex) }.value
+            guard live.contains(where:{ $0.url == item.url }) else {
+                throw CompanionError("Codex 최근 대화가 변경됐습니다. 최근 세션을 확인하세요.")
+            }
+        }
         try await DesktopSessions.open(item,profile:source)
         completions.markViewed(item.url.absoluteString)
         if profile == source, let index = sessions.firstIndex(where:{$0?.url == item.url}), sessions[index]?.light == .done {
@@ -304,11 +318,11 @@ import MicroCore
         rules[SessionLight.empty.rawValue] = .init(slot:.init(color:empty.slot.color,effect:0),ambient:empty.ambient)
         return SessionLighting(rules:rules)
     }
-    private struct CombinedSlot {
+    struct CombinedSlot {
         let source:AppProfile
         let item:DesktopSession
         var surface:CmuxTarget? = nil
-        var id:String { source.rawValue+"/"+(surface?.id.uuidString ?? item.url.absoluteString) }
+        var id:String { source.rawValue+"/"+(surface?.slotID ?? item.url.absoluteString) }
     }
     private var backgroundSessions = [AppProfile:[DesktopSession]]()
     private var collecting = false
@@ -331,48 +345,43 @@ import MicroCore
         KeyMap.preferences.set(2,forKey:"cmuxRecencyVersion")
     }
     private func refreshCombined() {
-        guard !collecting else { return }
-        collecting=true
-        let sources=enabled.filter { $0.hasRecentSessions && $0 != profile }
+        guard enabled.contains(.codex), profile != .codex, !collecting else { return }
+        collecting = true
+        let generation = sessionGeneration
         Task {
-            let items = await Task.detached {
-                var result=[AppProfile:[DesktopSession]]()
-                for source in sources {
-                    if source == .claudeCode {
-                        result[source]=ClaudeCodeSessions.read().map { session in
-                            var item=session.item; item.updated=session.updated/1000; return item
-                        }
-                    } else { result[source]=try? DesktopSessions.read(source) }
-                }
-                return result
-            }.value
-            for (source,items) in items where source != profile {
-                backgroundSessions[source]=Array(rankedSessions(items,source:source).prefix(6))
-            }
-            collecting=false
+            defer { collecting = false }
+            let items = try? await Task.detached { try DesktopSessions.read(.codex) }.value
+            guard generation == sessionGeneration, enabled.contains(.codex), profile != .codex else { return }
+            backgroundSessions[.codex] = Array(rankedSessions(items ?? [],source:.codex).prefix(6))
             updateLights()
         }
     }
-    private var combined:[CombinedSlot] {
-        var result=[CombinedSlot]()
-        for source in enabled where source.hasRecentSessions {
-            let items = source == profile ? sessions.compactMap{$0} : backgroundSessions[source] ?? []
-            for item in items {
-                result.append(CombinedSlot(source:source,item:item))
+    var combined:[CombinedSlot] {
+        let desktop = profile == .codex ? sessions.compactMap{$0} : backgroundSessions[.codex] ?? []
+        return Self.recentSlots(enabled:enabled, monitor:cmuxMonitor, activity:activity, desktop:desktop)
+    }
+    nonisolated static func recentSlots(enabled:[AppProfile], monitor:CmuxMonitor,
+                                        activity:SessionActivity, desktop:[DesktopSession]) -> [CombinedSlot] {
+        var result = [CombinedSlot]()
+        var liveIDs = Set<String>()
+        if enabled.contains(.cmux) {
+            for (index,row) in monitor.rows.enumerated() {
+                guard let row, let id = row.agentSessionID else { continue }
+                liveIDs.insert(id.lowercased())
+                let item = DesktopSession(url:URL(fileURLWithPath:row.id.uuidString),title:row.title,
+                    light:monitor.lights[index],updated:activity.entries["cmux/"+row.slotID]?.time ?? 0)
+                result.append(CombinedSlot(source:.cmux,item:item,surface:row))
             }
         }
-        if enabled.contains(.cmux) {
-            for (index,row) in rows.enumerated() {
-                guard let row else { continue }
-                let item=DesktopSession(url:URL(fileURLWithPath:row.id.uuidString),title:row.title,light:lights[index],updated:activity.entries["cmux/"+row.id.uuidString]?.time ?? 0)
-                result.append(CombinedSlot(source:.cmux,item:item,surface:row))
+        if enabled.contains(.codex) {
+            for item in desktop where !liveIDs.contains(item.url.lastPathComponent.lowercased()) {
+                result.append(CombinedSlot(source:.codex,item:item))
             }
         }
         return Array(result.sorted { a,b in
             let aw=CmuxMonitor.workPriority(a.item.light), bw=CmuxMonitor.workPriority(b.item.light)
             if aw != bw { return aw > bw }
             if a.item.updated != b.item.updated { return a.item.updated > b.item.updated }
-            if a.item.updated == 0, (a.surface?.active == true) != (b.surface?.active == true) { return a.surface?.active == true }
             return a.id < b.id
         }.prefix(6))
     }
@@ -437,7 +446,6 @@ import MicroCore
                         var visible:String?
                         if slot.source == .cmux { visible=try? CmuxClient.focusedID().uuidString }
                         else if slot.source == .codex { visible=DesktopSessions.visibleCodexSession(in:[slot.item])?.absoluteString }
-                        else if slot.source == .t3 { visible=T3Controls.visibleRoute()?.absoluteString }
                         fputs("opened "+code+" "+front+" "+(visible ?? "unknown")+"\n",stderr)
                     }
                 } catch { hud(error.localizedDescription) }
@@ -855,35 +863,20 @@ import MicroCore
                 guard cmuxGeneration == token, !selecting else { return }
                 let syncBindings = profile == .cmux
                 if syncBindings { Task.detached { CodexBinding.refresh(live) } }
-                let states = await Task.detached {
-                    let records = try? CmuxClient.sessionRecords()
-                    let groups = Dictionary(grouping:live,by:\.workspace)
-                    return live.map { row -> CmuxSessionRecords.Status? in
-                        let count = groups[row.workspace]?.count ?? 1
-                        if let known = records?.status(for:row,workspace:nil,terminalCount:count) { return known }
-                        guard count == 1, let signal = try? CmuxClient.signal(row) else { return nil }
-                        return records?.status(for:row,workspace:signal,terminalCount:count) ??
-                            .init(light:signal.light(active:row.active),updated:nil,revision:nil)
-                    }
-                }.value
+                let recent = try await Task.detached { try CmuxClient.recentSessions(live) }.value
                 guard cmuxGeneration == token, !selecting else { return }
                 let cmuxFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == AppProfile.cmux.bundleIDs.first
                 let observed = Date().timeIntervalSince1970
-                let observations: [CmuxMonitor.Observation] = zip(live,states).map { row,status in
-                    let id = row.id.uuidString
-                    guard let status else {
-                        if cmuxFront && row.active { completions.markViewed(id) }
-                        return .init(target:row,light:nil,updated:activity.entries["cmux/"+id]?.time ?? 0)
-                    }
+                let observations: [CmuxMonitor.Observation] = recent.map { row,status in
+                    let id = row.slotID
                     let state = status.light
                     device?.observeSession("cmux/"+id,state,revision:status.revision)
-                    let updated = activity.observeCmux(id:"cmux/"+id,light:state,revision:status.revision,updated:status.updated,now:observed)
+                    let updated = activity.observeWork(id:"cmux/"+id,light:state,revision:status.revision,updated:status.updated,now:observed)
                     let light = completions.display(state,id:id,revision:status.revision,viewed:cmuxFront && row.active)
                     return .init(target:row,light:light,updated:updated)
                 }
                 cmuxMonitor.publish(observations,now:ProcessInfo.processInfo.systemUptime)
-                let summary = states.contains { $0 == nil } ? "일부 작업공간 상태 확인 중" : "연결됨"
-                cmuxStatus = "cmux \(summary) · 슬롯 \(rows.compactMap { $0 }.count)/6"
+                cmuxStatus = "cmux 연결됨 · 슬롯 \(rows.compactMap { $0 }.count)/6"
             } catch {
                 guard cmuxGeneration == token, !selecting else { return }
                 cmuxMonitor.treeFailed(now:ProcessInfo.processInfo.systemUptime)
@@ -923,7 +916,7 @@ import MicroCore
                 return ["target":row?.url.absoluteString ?? "", "title":row?.title ?? "", "active":row != nil && row?.url == selectedSession, "state":light.rawValue, "led":light.agentCode]
             }
             let row = rows[index]
-            return ["target": row?.id.uuidString ?? "", "title": row?.title ?? "",
+            return ["target": row?.slotID ?? "", "title": row?.title ?? "",
                     "active": row?.active ?? false, "state": lights[index].rawValue, "led": lights[index].agentCode]
         }
         for i in slots.indices {
@@ -1123,7 +1116,7 @@ import MicroCore
                     break
                 }
                 guard profile == .cmux else { throw CompanionError("빈 슬롯입니다.") }
-                guard !selecting, !connecting, let target = r.target, let index = rows.firstIndex(where: { $0?.id.uuidString == target }) else {
+                guard !selecting, !connecting, let target = r.target, let index = rows.firstIndex(where: { $0?.slotID == target }) else {
                     throw CompanionError("슬롯이 변경되었습니다. 다시 선택하세요.")
                 }
                 select(index)

@@ -7,7 +7,7 @@ public enum AppProfile: RawRepresentable, Hashable, CaseIterable {
 
     public static let orca = Self.application("com.stablyai.orca")
     public static let allCases: [Self] = [.cmux,.t3,.codex,.claude,.claudeCode,.orca,.application("com.tinyspeck.slackmacgap")]
-    public static let initial: [Self] = [.cmux,.t3,.codex,.claude,.claudeCode]
+    public static let initial: [Self] = [.cmux,.codex]
     public var rawValue:String {
         switch self {
         case .cmux:return "cmux"

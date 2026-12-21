@@ -28,7 +28,7 @@ struct SessionActivity {
         if previous != entry { entries[id] = entry }
         return entry.time
     }
-    mutating func observeCmux(id:String, light:SessionLight, revision:String? = nil, updated:Double?, now:Double) -> Double {
+    mutating func observeWork(id:String, light:SessionLight, revision:String? = nil, updated:Double?, now:Double) -> Double {
         guard light != .unknown else { return entries[id]?.time ?? 0 }
         if let updated, updated.isFinite, updated > 0 {
             // Hook timestamps describe real agent work, not the time this poll noticed a change.

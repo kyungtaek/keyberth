@@ -38,23 +38,19 @@ final class CmuxMonitorTests: XCTestCase {
         XCTAssertEqual(monitor.rows[0],focus)
     }
 
-    func testMissingStatusKeepsSixLightsThenUsesNeutralForKnownTargets() throws {
+    func testSharedSessionUsesOneSlotAndRemovalCompactsImmediately() throws {
         var monitor = CmuxMonitor()
-        let targets = try (0..<6).map { try target(active:$0 == 0) }
-        func sample(_ light: SessionLight?) -> [CmuxMonitor.Observation] {
-            targets.enumerated().map { .init(target:$0.element,light:light,updated:Double(6-$0.offset)) }
-        }
-        monitor.publish(sample(.running), now: 10)
-        let before=monitor.rows
-        monitor.publish(sample(nil), now: 12)
-        XCTAssertEqual(monitor.rows,before)
-        XCTAssertEqual(monitor.lights.map(\.agentCode).joined(),"222222")
-        monitor.publish(sample(nil), now: 22)
-        XCTAssertEqual(monitor.rows,before)
-        XCTAssertEqual(monitor.lights.map(\.agentCode).joined(),"111111")
-        XCTAssertEqual(monitor.lights.first,.active)
-        monitor.publish(sample(.attention), now: 23)
-        XCTAssertEqual(monitor.lights.map(\.agentCode).joined(),"333333")
+        var first = try target(), duplicate = try target(), other = try target()
+        first.agentSessionID = "shared"
+        duplicate.agentSessionID = "SHARED"
+        other.agentSessionID = "other"
+        monitor.publish([.init(target:first,light:.running,updated:20),
+                         .init(target:duplicate,light:.running,updated:10),
+                         .init(target:other,light:.done,updated:30)],now:1)
+        XCTAssertEqual(monitor.rows.compactMap { $0 }, [first,other])
+        monitor.publish([.init(target:other,light:.done,updated:30)],now:2)
+        XCTAssertEqual(monitor.rows.compactMap { $0 }, [other])
+        XCTAssertEqual(monitor.lights,[.done,.empty,.empty,.empty,.empty,.empty])
     }
 
     func testTreeFailureKeepsTheSnapshotTemporarilyAndThenClears() throws {
@@ -76,15 +72,12 @@ final class CmuxMonitorTests: XCTestCase {
         XCTAssertTrue(monitor.lights.allSatisfy { $0 == .empty })
     }
 
-    func testStatusDoesNotLeakToMovedOrPreviouslyClosedSurface() throws {
-        var monitor = CmuxMonitor()
-        let row = try target(active:true), moved = try target(row.id, window:UUID())
-        monitor.publish([.init(target:row,light:.attention,updated:1)], now: 1)
-        monitor.publish([.init(target:moved,light:nil,updated:1)], now: 2)
-        XCTAssertEqual(monitor.lights[0],.ready)
-        monitor.publish([.init(target:row,light:.done,updated:1)], now: 3)
-        monitor.publish([], now: 4)
-        monitor.publish([.init(target:row,light:nil,updated:1)], now: 5)
-        XCTAssertEqual(monitor.lights[0],.active)
+    func testSamePanelNewSessionInvalidatesSlotID() throws {
+        var original = try target()
+        original.agentSessionID = "a"
+        var replacement = original
+        replacement.agentSessionID = "b"
+        XCTAssertTrue(original.sameLocation(as:replacement))
+        XCTAssertNotEqual(original.slotID,replacement.slotID)
     }
 }

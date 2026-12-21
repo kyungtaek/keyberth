@@ -29,23 +29,13 @@ enum DesktopSessions {
         if profile == .claude { return try ClaudeControls.sessions() }
         if profile == .orca { return try OrcaSessions.read() }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let codex = profile == .codex
-        let db = home.appendingPathComponent(codex ? ".codex/state_5.sqlite" : ".t3/userdata/statev2.sqlite")
+        if profile == .codex { return try readCodex(home:home) }
+        let db = home.appendingPathComponent(".t3/userdata/statev2.sqlite")
         let pending = "EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id=t.thread_id AND q.status='pending')"
         let settled = "(coalesce(json_extract(t.payload_json,'$.settledOverride'),'')='settled' OR json_extract(t.payload_json,'$.settledAt') IS NOT NULL)"
         let scope = "AND NOT "+settled+(pendingT3Only ? " AND "+pending : "")
         let limit = pendingT3Only ? "" : "LIMIT 6"
-        let history = home.appendingPathComponent(".codex/thread_history_1.sqlite")
-        let created = "coalesce(created_at_ms/1000.0,created_at)"
-        let hasHistory = codex && FileManager.default.fileExists(atPath:history.path)
-        let attach = "ATTACH DATABASE '"+history.absoluteString.replacingOccurrences(of:"'",with:"''")+"?mode=ro' AS turns;"
-        let turnTime = "(SELECT coalesce(completed_at,started_at) FROM turns.thread_turns WHERE thread_id=threads.id ORDER BY rollout_ordinal DESC LIMIT 1)"
-        let activity = hasHistory ? "coalesce("+turnTime+","+created+")" : created
-        let sql = codex ? """
-            SELECT id, substr(coalesce(nullif(name,''), title),1,160) AS title, rollout_path, \(activity) AS updated
-            FROM threads WHERE archived=0 AND originator IN ('Codex Desktop','codex_work_desktop')
-            ORDER BY updated DESC,id LIMIT 6
-            """ : """
+        let sql = """
             SELECT thread_id AS id,substr(title,1,160) AS title, (julianday(max(t.created_at,
             coalesce((SELECT coalesce(completed_at,requested_at) FROM orchestration_v2_projection_runs r WHERE r.thread_id=t.thread_id ORDER BY ordinal DESC LIMIT 1),''),
             coalesce((SELECT max(coalesce(resolved_at,created_at)) FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id=t.thread_id),''),
@@ -57,9 +47,7 @@ enum DesktopSessions {
             FROM orchestration_v2_projection_threads t WHERE archived_at IS NULL AND deleted_at IS NULL \(scope) ORDER BY updated DESC,thread_id \(limit)
             """
         func query(_ location: String) throws -> Data {
-            if hasHistory, let data = try? CmuxClient.run(["-readonly","-json",location,attach+sql],executable:"/usr/bin/sqlite3") { return data }
-            let fallback = hasHistory ? sql.replacingOccurrences(of:activity,with:created) : sql
-            return try CmuxClient.run(["-readonly","-json",location,fallback], executable:"/usr/bin/sqlite3")
+            return try CmuxClient.run(["-readonly","-json",location,sql], executable:"/usr/bin/sqlite3")
         }
         let data: Data
         do { data = try query(db.path) }
@@ -70,23 +58,17 @@ enum DesktopSessions {
             data = try query(db.absoluteString+"?immutable=1")
         }
         guard !data.isEmpty else { return [] }
-        struct Row: Decodable { let updated:Double?; let id: String; let title, rollout_path, status, revision: String? }
+        struct Row: Decodable { let updated:Double?; let id: String; let title, status, revision: String? }
         let rows = try JSONDecoder().decode([Row].self, from:data)
-        let turns = codex ? latestCodexTurns(rows.compactMap { UUID(uuidString:$0.id) }, home:home) : [:]
-        var environment = "", version = ""
-        if !codex {
-            environment = try String(contentsOf:db.deletingLastPathComponent().appendingPathComponent("environment-id")).trimmingCharacters(in:.whitespacesAndNewlines)
-            if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:profile.bundleIDs[0]) {
-                version = Bundle(url:app)?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
-            }
+        let environment = try String(contentsOf:db.deletingLastPathComponent().appendingPathComponent("environment-id")).trimmingCharacters(in:.whitespacesAndNewlines)
+        var version = ""
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:profile.bundleIDs[0]) {
+            version = Bundle(url:app)?.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
         }
         return rows.compactMap { row in
-            let url = codex ? (UUID(uuidString:row.id) == nil ? nil : URL(string:"codex://threads/"+row.id)) :
-                T3Navigation.url(installedVersion:version,target:Key(environment:environment,thread:row.id))
-            guard let url else { return nil }
+            guard let url = T3Navigation.url(installedVersion:version,target:Key(environment:environment,thread:row.id)) else { return nil }
             let states: [String:SessionLight] = ["attention":.attention,"running":.running,"completed":.done,"settled":.empty,"stopped":.empty,"interrupted":.ready,"cancelled":.empty]
-            let (light,revision) = codex ? (turns[row.id.lowercased()] ?? rolloutState(row.rollout_path)) : (states[row.status ?? ""] ?? .unknown,row.revision)
-            return DesktopSession(url:url,title:row.title ?? row.id,light:light,completionRevision:revision,updated:row.updated ?? 0)
+            return DesktopSession(url:url,title:row.title ?? row.id,light:states[row.status ?? ""] ?? .unknown,completionRevision:row.revision,updated:row.updated ?? 0)
         }
     }
 
@@ -114,27 +96,79 @@ enum DesktopSessions {
         }
     }
 
-    static func latestCodexTurns(_ ids:[UUID], home:URL) -> [String:(SessionLight,String?)] {
-        guard !ids.isEmpty else { return [:] }
-        let db = home.appendingPathComponent(".codex/thread_history_1.sqlite")
-        let values = ids.map { "('" + $0.uuidString.lowercased() + "')" }.joined(separator:",")
-        let sql = """
-            WITH slots(id) AS (VALUES \(values))
-            SELECT t.thread_id,t.turn_id,t.status FROM slots
-            JOIN thread_turns t ON t.thread_id=slots.id AND t.turn_id=(
-            SELECT turn_id FROM thread_turns WHERE thread_id=slots.id ORDER BY rollout_ordinal DESC LIMIT 1)
-            """
-        struct Turn: Decodable { let thread_id,turn_id,status:String }
-        guard let data = try? CmuxClient.run(["-readonly","-json",db.path,sql],executable:"/usr/bin/sqlite3"),
-              let turns = try? JSONDecoder().decode([Turn].self,from:data) else { return [:] }
-        var result = [String:(SessionLight,String?)]()
-        for turn in turns {
-            switch turn.status {
-            case "inProgress": result[turn.thread_id] = (.running,nil)
-            case "completed": result[turn.thread_id] = (.done,turn.turn_id)
-            case "interrupted","failed": result[turn.thread_id] = (.ready,nil)
-            default: continue
+    /// A desktop originator is shared by the user-facing conversation, its
+    /// subagents and background jobs. Filter those before allocating six slots.
+    static func readCodex(home: URL) throws -> [DesktopSession] {
+        let directory = home.appendingPathComponent(".codex")
+        let db = directory.appendingPathComponent("state_5.sqlite")
+        let history = directory.appendingPathComponent("thread_history_1.sqlite")
+        let hasHistory = FileManager.default.fileExists(atPath: history.path)
+        let attach = "ATTACH DATABASE '" + history.absoluteString.replacingOccurrences(of:"'", with:"''") + "?mode=ro' AS turns;"
+        func query(_ location: String, history: Bool, legacy: Bool) throws -> Data {
+            // Older state databases predate previews and attached threads.
+            let visibility = legacy ? "" : "AND t.attached_thread_parent_id IS NULL AND t.preview <> ''"
+            let name = legacy ? "t.title" : "coalesce(nullif(trim(t.name),''),t.title)"
+            let activity = legacy ? "t.created_at" : "coalesce(nullif(t.recency_at_ms,0)/1000.0,t.created_at)"
+            let activityTime = history ? "coalesce(h.completed_at,h.started_at,\(activity))" : activity
+            let join = history ? """
+                LEFT JOIN turns.thread_turns h ON h.thread_id=t.id AND h.turn_id=(
+                    SELECT turn_id FROM turns.thread_turns WHERE thread_id=t.id ORDER BY rollout_ordinal DESC LIMIT 1)
+                """ : ""
+            let status = history ? "h.status,h.turn_id" : "NULL AS status,NULL AS turn_id"
+            let evidence = history ? "OR h.first_user_item_id IS NOT NULL" : ""
+            let priority = history ? "CASE WHEN h.status='inProgress' THEN 1 ELSE 0 END DESC," : ""
+            let ended = history ? "AND coalesce(h.status,'') NOT IN ('interrupted','failed','cancelled','stopped')" : ""
+            let sql = """
+                SELECT t.id,substr(\(name),1,160) AS title,t.rollout_path,\(activityTime) AS updated,\(status)
+                FROM threads t \(join)
+                WHERE t.archived=0 AND t.originator IN ('Codex Desktop','codex_work_desktop')
+                AND t.source IN ('vscode','{"custom":"atlas"}','{"custom":"chatgpt"}')
+                AND (trim(t.first_user_message,char(9)||char(10)||char(13)||' ')<>'' OR t.has_user_event=1 \(evidence))
+                \(visibility) \(ended)
+                ORDER BY \(priority) updated DESC,t.id LIMIT 96
+                """
+            return try CmuxClient.run(["-readonly","-json",location,(history ? attach : "") + sql],executable:"/usr/bin/sqlite3")
+        }
+        func fetch(_ location: String, history: Bool) throws -> Data {
+            do { return try query(location, history:history, legacy:false) }
+            catch where error.localizedDescription.contains("no such column: t.") {
+                return try query(location,history:history,legacy:true)
             }
+        }
+        func snapshot(_ location: String) throws -> Data {
+            if hasHistory, let data = try? fetch(location,history:true) { return data }
+            return try fetch(location,history:false)
+        }
+        let data: Data
+        do { data = try snapshot(db.path) }
+        catch {
+            guard !FileManager.default.fileExists(atPath:db.path+"-wal") else { throw error }
+            data = try snapshot(db.absoluteString+"?immutable=1")
+        }
+        guard !data.isEmpty else { return [] }
+        struct Row: Decodable {
+            let id: String
+            let title, rollout_path, status, turn_id: String?
+            let updated: Double
+        }
+        // Keep extra candidates for old databases where turns are verified from
+        // local rollouts. Stop reading files as soon as six valid slots exist.
+        var result = [DesktopSession]()
+        for row in try JSONDecoder().decode([Row].self,from:data) {
+            guard UUID(uuidString:row.id) != nil, let url=URL(string:"codex://threads/"+row.id) else { continue }
+            let light: SessionLight
+            let revision: String?
+            switch row.status {
+            case "inProgress": (light,revision) = (.running,nil)
+            case "completed": (light,revision) = (.done,row.turn_id)
+            default:
+                (light,revision) = rolloutState(row.rollout_path)
+                guard light == .running || light == .done else { continue }
+            }
+            let title = row.title?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+            result.append(DesktopSession(url:url,title:title.isEmpty ? "Codex" : title,light:light,
+                                         completionRevision:revision,updated:row.updated))
+            if result.count == 6 { break }
         }
         return result
     }
