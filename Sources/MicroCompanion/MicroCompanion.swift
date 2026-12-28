@@ -71,6 +71,7 @@ import MicroCore
         if profile == .claudeCode { ClaudeCodeHook.endLease() }
         if next == .claude || next == .claudeCode { KeyMap.preferences.set(next.rawValue, forKey:"preferredClaudeProfile") }
         if profile.isSlack { slackQueue.removeAll(); slackTask?.cancel(); SlackDesktop.clearSlots() }
+        if profile == .cmux { cancelCmuxNavigation() }
         let previous = profile
         if profile.hasRecentSessions { backgroundSessions[profile]=sessions.compactMap{$0} }
         profile = next
@@ -387,7 +388,9 @@ import MicroCore
     }
     private func openCombined(_ slot:CombinedSlot) async throws {
         if let surface=slot.surface {
-            try await Task.detached { try CmuxClient.focus(surface) }.value
+            let intent = cmuxInputIntent
+            let io = CmuxClient.FocusIO.live.requiring { intent.isActive }
+            try await Task.detached { try CmuxClient.focus(surface,io:io) }.value
         } else { try await openSession(slot.item,source:slot.source) }
         updateLights()
     }
@@ -424,6 +427,7 @@ import MicroCore
     }
     private func recentIndex(_ value:String) -> Int? { (1...6).first { value == "recent."+String($0) }.map { $0-1 } }
     private var queue: [(DeckInput, CmuxTarget?, String?)] = []
+    private var cmuxInputIntent = CmuxNavigationIntent()
     private var targetActionInProgress=false
     private func handle(_ physical: DeckInput) {
         let code = KeyMap.code(physical)
@@ -448,7 +452,7 @@ import MicroCore
                         else if slot.source == .codex { visible=DesktopSessions.visibleCodexSession(in:[slot.item])?.absoluteString }
                         fputs("opened "+code+" "+front+" "+(visible ?? "unknown")+"\n",stderr)
                     }
-                } catch { hud(error.localizedDescription) }
+                } catch is CancellationError {} catch { hud(error.localizedDescription) }
             }
             return
         }
@@ -722,19 +726,28 @@ import MicroCore
         queue.append((input, target, chord))
         drain()
     }
+    private func cancelCmuxNavigation() {
+        queue.removeAll()
+        cmuxInputIntent.cancel()
+        cmuxInputIntent = CmuxNavigationIntent()
+        _ = CmuxFocusFlash.shared.invalidate()
+    }
     private func drain() {
         guard !selecting, !queue.isEmpty else { return }
         selecting = true
         Task {
             while !queue.isEmpty {
+                guard profile == .cmux else { cancelCmuxNavigation(); break }
                 let (input, target, override) = queue.removeFirst()
+                let intent = cmuxInputIntent
+                let io = CmuxClient.FocusIO.live.requiring { intent.isActive }
                 do {
                     try await Task.detached {
-                        if let target { try CmuxClient.focus(target) }
-                        else { try await CmuxClient.perform(input, override: override) }
+                        if let target { try CmuxClient.focus(target,io:io) }
+                        else { try await CmuxClient.perform(input, override: override,io:io) }
                     }.value
                     feedback = ""
-                } catch { feedback = error.localizedDescription }
+                } catch is CancellationError {} catch { feedback = error.localizedDescription }
             }
             selecting = false
             refresh()
@@ -774,7 +787,10 @@ import MicroCore
         guard timer == nil else { return }
         focusObserver = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didActivateApplicationNotification, object:nil, queue:.main) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            MainActor.assumeIsolated { self?.follow(app?.bundleIdentifier) }
+            MainActor.assumeIsolated {
+                if app?.bundleIdentifier != "com.cmuxterm.app" { self?.cancelCmuxNavigation() }
+                self?.follow(app?.bundleIdentifier)
+            }
         }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in
             Task { @MainActor in self?.refresh(); self?.connect() }
@@ -795,6 +811,7 @@ import MicroCore
         refresh()
     }
     func stop() {
+        cancelCmuxNavigation()
         targetPresses.removeAll()
         if profile == .claudeCode { ClaudeCodeHook.endLease() }
         finishMic()

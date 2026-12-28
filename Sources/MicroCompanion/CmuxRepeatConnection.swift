@@ -2,8 +2,15 @@ import Darwin
 import Foundation
 import Security
 
-/// A persistent local connection keeps terminal key repeat independent of CLI
-/// startup time. Each space is acknowledged before the next repeat is sent.
+struct CmuxRPCError: LocalizedError {
+    let code: String
+    let message: String
+    let retryAfterMilliseconds: Int
+    var errorDescription: String? { code + ": " + message }
+}
+
+/// A persistent local connection keeps terminal key repeat and focus RPCs
+/// independent of CLI startup time. Requests remain acknowledged and ordered.
 final class CmuxRepeatConnection {
     private let socketFD: Int32
     init(path: String) throws {
@@ -61,7 +68,7 @@ final class CmuxRepeatConnection {
             }
         }
         var result=Data(), buffer=[UInt8](repeating:0,count:1024)
-        while result.count<65_536 {
+        while result.count<8_000_000 {
             let n=read(socketFD,&buffer,buffer.count)
             guard n>0 else { throw CompanionError("cmux 키 입력 응답 시간 초과") }
             result.append(contentsOf:buffer.prefix(n))
@@ -73,6 +80,17 @@ final class CmuxRepeatConnection {
         var data=try JSONSerialization.data(withJSONObject:message)
         data.append(10)
         return try JSONSerialization.jsonObject(with:exchange(data)) as? [String:Any] ?? [:]
+    }
+    func call(_ method: String, params: [String:Any]) throws -> Data {
+        let reply = try response(["id":UUID().uuidString,"method":method,"params":params])
+        guard reply["ok"] as? Bool == true, let result = reply["result"] else {
+            let error = reply["error"] as? [String:Any] ?? [:]
+            let detail = error["data"] as? [String:Any] ?? [:]
+            throw CmuxRPCError(code:error["code"] as? String ?? "cmux",
+                message:error["message"] as? String ?? "cmux 요청 실패",
+                retryAfterMilliseconds:max(1,detail["retry_after_ms"] as? Int ?? 100))
+        }
+        return try JSONSerialization.data(withJSONObject:result)
     }
     func space(_ target:[String:String]) throws {
         let reply=try response(["id":"space","method":"surface.send_text","params":target])
